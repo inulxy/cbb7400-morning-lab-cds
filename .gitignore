@@ -1,0 +1,14 @@
+# Never commit MIMIC data or anything derived from it
+*.csv
+*.csv.gz
+*.parquet
+*.json
+*.png
+cache/
+outputs/
+mimic*/
+
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store

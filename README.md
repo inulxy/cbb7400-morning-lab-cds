@@ -1,0 +1,343 @@
+# Which Morning Labs Can Wait? Next-Morning CBC Stability Model
+
+CBB 7400 (Intro to Health Informatics) final project, built on MIMIC-IV v3.1 (`hosp` module).
+
+The project asks, at 8 pm, whether each component of an adult ward patient's next-morning routine
+CBC (hemoglobin, WBC, platelets) will be **stable** compared with the last result, so that
+evening lab review can safely skip or narrow the draw.
+
+This repository holds the **preprocessing** code. It turns the MIMIC-IV hosp tables into one
+analysis table: one row per patient-evening, with the features known at 8 pm, the next-morning
+CBC, the stability labels and safety outcomes. The modelling code will be added later.
+
+## Contents
+
+1. [Pipeline overview](#1-pipeline-overview)
+2. [Data access and data safety](#2-data-access-and-data-safety)
+3. [Setup](#3-setup)
+4. [Running the preprocessing](#4-running-the-preprocessing)
+5. [Preprocessing in detail](#5-preprocessing-in-detail)
+6. [Code layout](#6-code-layout)
+7. [Troubleshooting](#7-troubleshooting)
+8. [References](#8-references)
+
+## 1. Pipeline overview
+
+```
+MIMIC-IV hosp tables (9 csv.gz files)
+  │
+  │  run_preprocess.py
+  ├─ 1. build_lab_table   filter labevents to the 9 study labs (cached as Parquet)
+  ├─ 2. build_cohort      8 pm ward snapshots + first routine CBC drawn 04:00-10:00 next morning
+  ├─ 3. build_features    95 features known at 8 pm (labs, medications, patient and stay)
+  ├─ 4. add_labels        stable / not stable per component, eligibility, safety outcomes
+  └─ 5. split             train / validation / test by patient (70 / 15 / 15)
+  │
+  ▼
+analysis_table.parquet   one row per snapshot, 127 columns on MIMIC-IV v3.1
+```
+
+## 2. Data access and data safety
+
+MIMIC-IV is credentialed data under the PhysioNet Credentialed Health Data Use Agreement.
+
+- **Get your own access.** Everyone who runs this code needs their own PhysioNet credentialing:
+  a PhysioNet account, CITI "Data or Specimens Only Research" training, and the signed data use
+  agreement for MIMIC-IV. Never share data files, the `cache/` folder or the analysis table with
+  anyone, teammates included.
+- **Keep data off cloud-synced folders.** Store MIMIC files and outputs in local folders outside
+  iCloud, Dropbox, OneDrive or Google Drive (for example `~/mimic_data/` and `~/mimic_outputs/`).
+  On a Mac, Desktop and Documents are often synced to iCloud. Turn on disk encryption
+  (FileVault on macOS, BitLocker on Windows).
+- **Keep data out of online tools and Git.** Do not paste MIMIC rows into ChatGPT or other online
+  tools. Follow PhysioNet's guidance on the responsible use of LLMs:
+  https://physionet.org/news/post/llm-responsible-use/. This repository holds code only;
+  `.gitignore` blocks `*.csv`, `*.parquet`, `*.json`, `*.png` and `cache/` so outputs are not
+  committed by mistake.
+- **Check aggregate results before sharing.** Aggregate numbers (counts, rates) can be shared.
+  Before putting numbers in slides or the report, check for small cells (fewer than 10 patients).
+
+## 3. Setup
+
+### Step 1. Check the requirements
+
+| Item | Requirement |
+|---|---|
+| OS | macOS, Linux or Windows (commands below are for a macOS/Linux terminal; on Windows use Anaconda Prompt and Windows paths) |
+| Python | 3.11 (tested with 3.11.18) |
+| RAM | 16 GB recommended. 8 GB works with `--memory-limit 4GB` |
+| Disk | About 5 GB for the 9 MIMIC files, plus about 1 GB for the cache and the analysis table |
+| Tools | `git`, `conda` (Anaconda or Miniconda), `wget` (macOS: `brew install wget`) |
+
+### Step 2. Get the code
+
+The repository is private, so ask the owner to add your GitHub account as a collaborator. Then
+clone it into a normal (non-synced) folder:
+
+```bash
+git clone https://github.com/inulxy/cbb7400-morning-lab-cds.git
+cd cbb7400-morning-lab-cds
+```
+
+To update later, run `git pull` inside this folder.
+
+### Step 3. Create the Python environment
+
+```bash
+conda create -n labcds python=3.11 -y
+conda activate labcds
+pip install -r requirements.txt
+```
+
+Run `conda activate labcds` in every new terminal before using the code. `requirements.txt` pins
+the exact package versions the code was tested with, so everyone gets the same results:
+duckdb 2.0.0, pandas 2.3.3, numpy 2.4.6, pyarrow 26.0.0.
+
+### Step 4. Download the MIMIC-IV v3.1 hosp tables
+
+The preprocessing reads 9 of the 22 `hosp` tables (about 4.7 GB in total; `labevents` alone is
+2.6 GB):
+
+`patients`, `admissions`, `transfers`, `services`, `labevents`, `d_labitems`, `emar`,
+`prescriptions`, `poe`
+
+Download only these files (you are asked for your PhysioNet password once):
+
+```bash
+mkdir -p ~/mimic_data/mimic-iv-3.1/hosp
+cd ~/mimic_data/mimic-iv-3.1/hosp
+for t in patients admissions transfers services labevents d_labitems emar prescriptions poe; do
+  echo "https://physionet.org/files/mimiciv/3.1/hosp/$t.csv.gz"
+done > urls.txt
+wget -N -c --user YOUR_PHYSIONET_USERNAME --ask-password -i urls.txt
+```
+
+Alternatively, download the files in a browser from https://physionet.org/content/mimiciv/3.1/
+(Files, `hosp/`) and move them into a `hosp/` folder.
+
+**You do not need to download the files again.** If you already have MIMIC-IV v3.1, point the
+code at the folder that contains `hosp/`. For example, `wget -r` creates
+`physionet.org/files/mimiciv/3.1/`. Keep the files gzipped (`.csv.gz`); unzipped `.csv` and
+`.parquet` copies also work. The expected layout is:
+
+```
+~/mimic_data/mimic-iv-3.1/          <- pass this folder as --mimic-dir
+└── hosp/
+    ├── admissions.csv.gz
+    ├── d_labitems.csv.gz
+    ├── emar.csv.gz
+    ├── labevents.csv.gz
+    ├── patients.csv.gz
+    ├── poe.csv.gz
+    ├── prescriptions.csv.gz
+    ├── services.csv.gz
+    └── transfers.csv.gz
+```
+
+### Step 5. Check the setup
+
+Run these commands from the repository folder with `labcds` active.
+
+**a) On fake data (no MIMIC files needed, under a minute).** This checks the environment and the
+code:
+
+```bash
+python tests/make_synthetic_mimic.py --out ~/fake_mimic --patients 800
+python tests/test_pipeline.py ~/fake_mimic
+python run_preprocess.py --mimic-dir ~/fake_mimic --out-dir ~/fake_outputs
+```
+
+The checks print `unit checks passed` and `timing checks passed`. The last command ends with
+`done: ... snapshots`.
+
+**b) On your MIMIC files (a few minutes).** This checks that all 9 files are found, that the lab
+item IDs match your copy of MIMIC, and that no information from after 8 pm leaks into the
+features:
+
+```bash
+python tests/test_pipeline.py ~/mimic_data/mimic-iv-3.1
+```
+
+## 4. Running the preprocessing
+
+Run these commands from the repository folder with `labcds` active. Replace
+`~/mimic_data/mimic-iv-3.1` with your own MIMIC folder.
+
+### 4.1 Preprocessing
+
+```bash
+python run_preprocess.py --mimic-dir ~/mimic_data/mimic-iv-3.1 --out-dir ~/mimic_outputs/cbc
+```
+
+This writes three files to `--out-dir`:
+- `analysis_table.parquet`: the preprocessed table, one row per snapshot (see [5.5](#55-the-analysis-table));
+- `feature_columns.json`: the 95 model-input columns;
+- `flow.json`: cohort counts.
+
+The first run also filters `labevents` into `cache/labs_cbc_study.parquet`. Later runs reuse
+that file and are faster.
+
+Open the table in Python:
+
+```python
+import pandas as pd
+t = pd.read_parquet("~/mimic_outputs/cbc/analysis_table.parquet")
+t.shape                     # (822244, 127) on MIMIC-IV v3.1
+```
+
+The table holds row-level MIMIC-derived data. Keep it in the output folder and never commit or
+share it.
+
+To confirm your preprocessing matches ours, compare your `flow.json` with these MIMIC-IV v3.1
+counts:
+
+| Count | Value |
+|---|---|
+| Ward snapshots at 8 pm (adults) | 1,866,562 |
+| With a routine CBC drawn 04:00-10:00 next morning | 822,244 (1,878 drawn after leaving the ward) |
+| With all three components | 818,619 (122,065 patients) |
+| Eligible for modelling: Hgb / WBC / PLT | 721,945 / 707,103 / 704,319 |
+| Features | 95 |
+| Train / validation / test rows | 573,632 / 123,281 / 125,331 |
+
+### 4.2 Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--mimic-dir` | (required) | Folder that contains `hosp/` (or the `hosp/` folder itself) |
+| `--out-dir` | `~/mimic_outputs/cbc` | Where the outputs go; keep it outside synced folders |
+| `--split` | `patient` | `patient` (random by patient) or `temporal` (by `anchor_year_group`) |
+| `--memory-limit` | `8GB` | DuckDB memory cap; use `4GB` on an 8 GB laptop |
+
+All study settings (time windows, item IDs, stable thresholds, drug lists, care-unit patterns)
+are in `cbc_model/config.py`, in pipeline order.
+
+## 5. Preprocessing in detail
+
+### 5.1 Input tables
+
+| Table | Columns used | Used for |
+|---|---|---|
+| `patients` | `subject_id`, `gender`, `anchor_age`, `anchor_year`, `anchor_year_group` | Age at snapshot (`anchor_age + year of snapshot - anchor_year`), sex, temporal split |
+| `admissions` | `hadm_id`, `admittime`, `admission_type`, `edregtime` | Hospital day, admission type, admitted through the ED |
+| `transfers` | `hadm_id`, `careunit`, `intime`, `outtime`, `eventtype` | Unit type at 8 pm (ward / ICU / ED / excluded), recent ICU stay, heme/onc unit, PACU stay, ICU transfer outcome |
+| `services` | `hadm_id`, `curr_service`, `transfertime` | Service at 8 pm (latest change before 8 pm) |
+| `labevents` | `hadm_id`, `specimen_id`, `itemid`, `charttime`, `storetime`, `valuenum`, `priority` | Lab history features and the next-morning CBC |
+| `d_labitems` | `itemid`, `label` | Item ID check |
+| `emar` | `hadm_id`, `medication`, `event_txt`, `charttime`, `storetime` | Doses actually given (48 h drug classes, 14-day chemotherapy) |
+| `prescriptions` | `hadm_id`, `drug`, `route`, `starttime`, `stoptime` | IV heparin running at 8 pm |
+| `poe` | `hadm_id`, `order_type`, `order_subtype`, `transaction_type`, `ordertime` | Red cell and platelet orders (recent transfusion, transfusion outcome) |
+
+Study labs (`d_labitems.itemid`, checked on v3.1): hemoglobin 51222, WBC 51301, platelets 51265,
+urea nitrogen 51006, creatinine 50912, INR(PT) 51237, PTT 51275, albumin 50862, RDW 51277.
+Blood-gas hemoglobin (50811) is a different assay and is not used.
+
+### 5.2 Cohort (`data/cohort.py`)
+
+1. **Unit types.** Each `transfers` row gets a unit type from regexes on `careunit`, checked in
+   this order:
+   - ICU: intensive care, ICU, CCU, CVICU, MICU, SICU, TSICU;
+   - ED: emergency;
+   - excluded: PACU, labor and delivery, obstetrics, psychiatry, observation, discharge lounge,
+     nursery, unknown;
+   - ward: everything else, including intermediate and step-down units.
+   
+   Discharge events and rows with missing times are dropped.
+2. **Snapshots.** One snapshot is made at 20:00 on each evening an adult patient is on a ward.
+3. **Next-morning CBC.** The target is the first `ROUTINE` hemoglobin drawn (`charttime`) between
+   04:00 and 10:00 the next morning. WBC and platelets come from the same `specimen_id`, so all
+   three are one tube. The draw is kept wherever the patient is by then, so overnight ICU transfers
+   stay in the cohort (`target_on_ward` records the location). STAT draws are not targets.
+
+### 5.3 Features (`data/features.py`)
+
+Only information available at 8 pm is used:
+- labs only if resulted (`storetime`) before 20:00;
+- `emar` doses only if charted (`storetime`) before 20:00.
+
+| Group | Function | Count | Features |
+|---|---|---|---|
+| A. CBC history | `lab_history_features` | 36 | For Hgb, WBC, PLT: last, previous, delta, hours since last, number this admission, number / min / max / mean / slope in the last 72 h, distance from the lower and upper normal limits |
+| B. Other labs | `lab_history_features` | 12 | BUN, creatinine, INR, PTT, albumin, RDW: last value, hours since last |
+| C. Medications | `medication_features` | 13 | Given in the last 48 h: heparin, enoxaparin, warfarin, DOAC, antiplatelet, antibiotic, steroid, G-CSF, iron/EPO; red cell or platelet order in the last 48 h; IV heparin running; chemotherapy in the last 14 days and days since the last dose |
+| D. Patient and stay | `context_features` | 8 | Age, female, hospital day, admitted through the ED, ICU stay ended in the last 48 h, heme/onc unit, specimens drawn in the last 24 h, CBCs in the last 72 h |
+| E. Service | `context_features` + one-hot | 17 | `svc_*`, service at 8 pm; services with fewer than 100 snapshots are pooled as OTHER |
+| F. Admission type | `context_features` + one-hot | 9 | `adm_*` |
+
+Diagnosis codes are not used, because MIMIC assigns them at discharge. Missing values are left
+as missing in the table (for example, no INR yet, or no chemotherapy for `days_since_chemo`).
+
+### 5.4 Labels and safety outcomes (`data/labels.py`)
+
+For each component, the **stable interval** is built around the last value known at 8 pm
+(SmartAlert consensus thresholds):
+
+| Component | Allowed drop | Allowed rise | Normal range |
+|---|---|---|---|
+| Hemoglobin (g/dL) | 0.99 | 1.9 | 9.5-16.4 |
+| WBC (K/uL) | 2.7 | 1.8 | 4.6-11.6 |
+| Platelets (K/uL) | 36.5 | 65.6 | 124.7-496.1 |
+
+- If the last value is inside the normal range, the interval is clipped to that range, so
+  leaving the normal range counts as a change.
+- A last value already outside the normal range is judged on the size of the change alone.
+- `stable_<c>` = 1 if the next-morning value falls inside the interval, else 0. This is the
+  primary label.
+- `stable_sym_<c>` uses symmetric thresholds (±1.0 / ±1.75 / ±62.5) for a sensitivity analysis.
+- `predictable_<c>`: the last value is in the range Jiang et al. accept (Hgb 7-25, WBC 1-20,
+  PLT 50-1000) and the component was resulted in the last 72 h.
+- `eligible_<c>`: predictable and the next value exists. Only eligible rows have a label.
+- `stable_panel` = all three components stable.
+
+Safety outcomes are recorded after 8 pm, so they are never used as features:
+- `outcome_critical`: next-morning Hgb < 7 or PLT < 50;
+- `outcome_transfusion_24h`: red cell or platelet order within 24 h after the next-morning result;
+- `outcome_icu_24h`: new ICU stay from 8 pm to 24 h after the result.
+
+### 5.5 The analysis table
+
+`analysis_table.parquet` has one row per snapshot and 127 columns on MIMIC-IV v3.1:
+
+| Block | Columns |
+|---|---|
+| Identifiers (3) | `subject_id`, `hadm_id`, `snapshot_time` |
+| Next-morning CBC (7) | `specimen_id`, `target_charttime`, `target_storetime`, `target_on_ward`, `next_hgb`, `next_wbc`, `next_plt` |
+| Features (95) | listed in `feature_columns.json` |
+| Labels (14) | `predictable_*`, `eligible_*`, `stable_*`, `stable_sym_*`, `eligible_panel`, `stable_panel` |
+| Safety outcomes (3) | `outcome_critical`, `outcome_transfusion_24h`, `outcome_icu_24h` |
+| Other (5) | `service`, `admission_type` (raw text), `anchor_year_group`, `rule_recent_surgery` (PACU stay in the last 48 h), `split` |
+
+## 6. Code layout
+
+```
+cbc_model/
+  config.py              all study settings: data and cohort, labels, features, split
+  data/
+    access.py            DuckDB views over the MIMIC files; filters labevents once (Parquet cache)
+    cohort.py            unit types, 8 pm ward snapshots, first routine CBC 04:00-10:00 next morning
+    features.py          features known at 8 pm
+    labels.py            stable intervals, eligibility, safety outcomes
+    split.py             split by patient (default) or by anchor_year_group
+run_preprocess.py        runs the preprocessing end to end and writes the analysis table
+tests/
+  make_synthetic_mimic.py  fake MIMIC hosp folder with the columns the code reads
+  test_pipeline.py         unit checks, item ID check and leakage (timing) checks
+```
+
+## 7. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Missing MIMIC-IV hosp tables in ...` | `--mimic-dir` must be the folder that contains `hosp/`, and all 9 files from Step 4 must be in it |
+| `ModuleNotFoundError` (duckdb, pandas, ...) | Run `conda activate labcds` first, then `pip install -r requirements.txt` |
+| `itemid ... update config.py` from `test_pipeline.py` | Your MIMIC release uses other lab IDs. Find them with `cbc_model.data.access.lookup_itemids(con, "hemoglobin")` and update `config.py` |
+| Out of memory, or the machine becomes very slow | Add `--memory-limit 4GB` and close other programs |
+| Counts differ from the table in 4.1 | Check that you use MIMIC-IV v3.1 and the latest code (`git pull`); delete `cache/` in the output folder if it came from an older run |
+
+## 8. References
+
+- Johnson A, et al. MIMIC-IV (version 3.1). PhysioNet. https://doi.org/10.13026/kpb9-mt58
+- Jiang et al. Probabilistic prediction of laboratory test information yield. AMIA Annual Symposium, 2023.
+- Liang et al. SmartAlert: randomized pilot of an alert for low-yield repeat CBC testing (Stanford), 2025.
+  The consensus stable thresholds are from its Supplement S2.
+- PhysioNet. Responsible use of MIMIC data with online services like GPT. https://physionet.org/news/post/llm-responsible-use/
