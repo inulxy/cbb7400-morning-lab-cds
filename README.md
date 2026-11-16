@@ -6,9 +6,12 @@ The project asks, at 8 pm, whether each component of an adult ward patient's nex
 CBC (hemoglobin, WBC, platelets) will be **stable** compared with the last result, so that
 evening lab review can safely skip or narrow the draw.
 
-This repository holds the **preprocessing** code. It turns the MIMIC-IV hosp tables into one
-analysis table: one row per patient-evening, with the features known at 8 pm, the next-morning
-CBC, the stability labels and safety outcomes. The modelling code will be added later.
+This repository holds the **preprocessing** and the **prediction layer**. The preprocessing turns
+the MIMIC-IV hosp tables into one analysis table: one row per patient-evening, with the features
+known at 8 pm, the next-morning CBC, the stability labels and safety outcomes. The prediction
+layer fits one NGBoost model per CBC component and gives P(stable) for each component
+([section 6](#6-prediction-layer-ngboost-component-models)). The decision layer (hard rules,
+thresholds, coverage, safety outcomes) is not in this branch.
 
 ## Contents
 
@@ -17,9 +20,10 @@ CBC, the stability labels and safety outcomes. The modelling code will be added 
 3. [Setup](#3-setup)
 4. [Running the preprocessing](#4-running-the-preprocessing)
 5. [Preprocessing in detail](#5-preprocessing-in-detail)
-6. [Code layout](#6-code-layout)
-7. [Troubleshooting](#7-troubleshooting)
-8. [References](#8-references)
+6. [Prediction layer (NGBoost component models)](#6-prediction-layer-ngboost-component-models)
+7. [Code layout](#7-code-layout)
+8. [Troubleshooting](#8-troubleshooting)
+9. [References](#9-references)
 
 ## 1. Pipeline overview
 
@@ -307,7 +311,81 @@ Safety outcomes are recorded after 8 pm, so they are never used as features:
 | Safety outcomes (3) | `outcome_critical`, `outcome_transfusion_24h`, `outcome_icu_24h` |
 | Other (5) | `service`, `admission_type` (raw text), `anchor_year_group`, `rule_recent_surgery` (PACU stay in the last 48 h), `split` |
 
-## 6. Code layout
+## 6. Prediction layer (NGBoost component models)
+
+One NGBoost model per component (Hgb, WBC, PLT) predicts a distribution for the next-morning
+value; P(stable) is the probability mass inside the stable interval (Jiang et al., 2023).
+
+**Final models.** Training loss NLL (ngboost `LogScore`), minibatch fraction 0.1, trees with a
+fixed seed. Settings chosen by `tune_ngboost.py`:
+
+| Component | Distribution | Learning rate | Tree depth | Rounds (early stopping) |
+|---|---|---|---|---|
+| Hgb | Normal | 0.01 | 5 | 1,373 |
+| WBC | LogNormal | 0.01 | 3 | 3,174 |
+| PLT | LogNormal | 0.01 | 5 | 2,274 |
+
+**Data use (no leakage).** Train patients are split 80/20 (by patient, seed 7400) into
+inner-train and inner-val. All tuning, early stopping and missing-value fitting use only these
+two parts. The validation and test splits are used only to evaluate the final models; the
+validation loss curve is drawn for monitoring only.
+
+**Missing values.** Count features (`*_n_72h`, `*_n_admission`, `n_*`) are set to 0 when
+missing. Other features get median imputation plus a missing-value indicator (fitted on
+inner-train).
+
+### 6.1 Main pipeline
+
+Run in this order. `~/mimic_outputs/cbc` is the folder with `analysis_table.parquet` and
+`feature_columns.json` from `run_preprocess.py`; outputs go to `--out-dir` (default
+`~/mimic_outputs/model_revision`).
+
+```bash
+python plot_target_distributions.py ~/mimic_outputs/cbc
+python tune_ngboost.py ~/mimic_outputs/cbc
+python run_component_validation.py ~/mimic_outputs/cbc
+python run_panel_validation.py ~/mimic_outputs/cbc
+python plot_calibration.py ~/mimic_outputs/cbc
+```
+
+| Script | Details | Outputs |
+|---|---|---|
+| `plot_target_distributions.py` | Next-morning WBC and PLT on train, with maximum-likelihood Normal and LogNormal fits | `target_distributions_wbc_plt.png` / `.csv` |
+| `tune_ngboost.py` | Grid: distribution (Normal for Hgb; Normal and LogNormal for WBC, PLT) x learning rate {0.01, 0.02, 0.05, 0.1} x tree depth {3, 5} (40 settings). Each is fitted on 100,000 inner-train rows with early stopping (patience 50) on 40,000 inner-val rows; lowest inner-val NLL wins | `tuning_grid.csv`, `best_params.json` |
+| `run_component_validation.py` | Refit on all inner-train rows, early stopping on all inner-val rows (patience 100); loss per round; AUROC, AP, Brier and NLL on validation and test | `loss_curves.png`, `component_metrics.csv`, `<lab>_predictions.parquet`, `ngboost_<lab>.pkl` |
+| `run_panel_validation.py` | Panels ranked by the minimum of the three P(stable) (a ranking score, not a joint probability) | `panel_ranking_metrics.csv` |
+| `plot_calibration.py` | 10 equal-size bins of P(stable) per component, validation and test | `calibration.png`, `calibration_bins.csv` |
+
+`<lab>_predictions.parquet` (P(stable), predicted mean and SD per row) is the input for the
+decision layer. It and `ngboost_<lab>.pkl` are derived from row-level MIMIC data: keep them
+local and never commit them.
+
+### 6.2 Sensitivity analysis: training loss (NLL vs CRPS)
+
+The Jiang et al. setup uses a Normal distribution with the CRPS loss. These scripts compare it
+with the final models; they are not needed to reproduce the final models.
+
+```bash
+python tune_ngboost.py ~/mimic_outputs/cbc --score crps
+python compare_scores.py ~/mimic_outputs/cbc
+python compare_dist_loss.py ~/mimic_outputs/cbc
+python run_component_validation.py ~/mimic_outputs/cbc --params best_params_crps.json \
+    --out-dir ~/mimic_outputs/model_revision/crps
+python check_crps_spread.py ~/mimic_outputs/cbc
+```
+
+| Script | Details | Outputs |
+|---|---|---|
+| `tune_ngboost.py --score crps` | Same grid with the CRPS loss. ngboost computes the LogNormal CRPS on log(y), so the distribution is fixed to the NLL choice | `tuning_grid_crps.csv`, `best_params_crps.json` |
+| `compare_scores.py` | NLL vs CRPS per component (plus Normal + CRPS for WBC, PLT) on the same inner-val sample, with a paired patient bootstrap | `score_comparison.csv` |
+| `compare_dist_loss.py` | WBC and PLT: {Normal, LogNormal} x {NLL, CRPS}, each tuned with its own loss | `dist_loss_comparison.csv` |
+| `run_component_validation.py --params best_params_crps.json` | Final CRPS models, evaluated like the NLL models | same files as 6.1, in `crps/` |
+| `check_crps_spread.py` | Rows where the CRPS models predict a near-zero spread, and how overconfident they are | printed only |
+
+Result: CRPS lowered the Brier score slightly (by 0.0003 to 0.0014) but predicted a near-zero
+spread for some rows, with overconfident P(stable). The final models therefore use the NLL.
+
+## 7. Code layout
 
 ```
 cbc_model/
@@ -318,13 +396,23 @@ cbc_model/
     features.py          features known at 8 pm
     labels.py            stable intervals, eligibility, safety outcomes
     split.py             split by patient (default) or by anchor_year_group
+  prediction/
+    ngboost_model.py     data loading, missing values, NGBoost model, P(stable), metrics
 run_preprocess.py        runs the preprocessing end to end and writes the analysis table
+plot_target_distributions.py  WBC / PLT target distributions with Normal and LogNormal fits
+tune_ngboost.py          NGBoost settings chosen on train only (inner-train / inner-val)
+run_component_validation.py   final NGBoost models: loss curves, validation and test metrics
+run_panel_validation.py  panel ranking metrics on validation and test
+plot_calibration.py      calibration of P(stable) on validation and test
+compare_scores.py        sensitivity: NLL vs CRPS training loss
+compare_dist_loss.py     sensitivity: distribution x loss for WBC and PLT
+check_crps_spread.py     sensitivity: near-zero spread in the CRPS models
 tests/
   make_synthetic_mimic.py  fake MIMIC hosp folder with the columns the code reads
   test_pipeline.py         unit checks, item ID check and leakage (timing) checks
 ```
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -334,7 +422,7 @@ tests/
 | Out of memory, or the machine becomes very slow | Add `--memory-limit 4GB` and close other programs |
 | Counts differ from the table in 4.1 | Check that you use MIMIC-IV v3.1 and the latest code (`git pull`); delete `cache/` in the output folder if it came from an older run |
 
-## 8. References
+## 9. References
 
 - Johnson A, et al. MIMIC-IV (version 3.1). PhysioNet. https://doi.org/10.13026/kpb9-mt58
 - Jiang et al. Probabilistic prediction of laboratory test information yield. AMIA Annual Symposium, 2023.

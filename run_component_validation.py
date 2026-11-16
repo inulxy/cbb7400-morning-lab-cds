@@ -1,136 +1,168 @@
+"""Train the final NGBoost model for each CBC component and evaluate it on validation and test.
+
+    python run_component_validation.py <data_dir> --out-dir ~/mimic_outputs/model_revision [--labs hgb wbc plt]
+        [--params best_params_crps.json]
+
+Needs best_params.json from tune_ngboost.py (or the file given by --params, read from the
+directory of --out-dir or its parent). The training loss (NLL or CRPS) comes from that file.
+For each component:
+1. Fit missing-value handling on inner-train (80% of train patients): counts -> 0, other
+   features -> median + missing-value indicator.
+2. Fit NGBoost on inner-train with early stopping on inner-val (the other 20% of train
+   patients). The number of rounds is the best inner-val loss round; val and test are not used.
+3. Loss curves per round, in the training loss: inner-train (fixed 100,000-row sample),
+   inner-val (used for early stopping) and validation (monitoring only, not used for any choice).
+4. P(stable) = predicted probability mass inside the stable interval; AUROC, AP, Brier and NLL
+   on validation and test. Predictions are saved for the panel analysis and the decision layer.
+"""
+
+import argparse
 import json
-import sys
-import warnings
+import os
+import pickle
+import time
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from ngboost import NGBRegressor
-from ngboost.distns import Normal
-from scipy.special import ndtr
-from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
-from cbc_model.data.labels import stable_interval
+from cbc_model.prediction.ngboost_model import (KEYS, LABS, FeaturePrep, classification_metrics, inner_split,
+                                                load_lab, make_model, mean_nll, p_stable, read_features, target)
+
+MAX_ROUNDS, PATIENCE = 8000, 100
+CURVE_SAMPLE = 100_000
 
 
-data_dir = Path(sys.argv[1])
-out_dir = Path.home() / "cbb7400-panel-validation-v1"
-out_dir.mkdir(exist_ok=True)
+def staged_loss(model, X: np.ndarray, y: np.ndarray, n_rounds: int) -> np.ndarray:
+    """Training loss after each boosting round (same arithmetic as NGBRegressor.pred_param and the
+    early-stopping loss, without storing every stage)."""
+    params = np.ones((X.shape[0], model.Dist.n_params)) * model.init_params
+    out = np.empty(n_rounds)
+    for i, (trees, scale, cols) in enumerate(zip(model.base_models, model.scalings, model.col_idxs)):
+        if i == n_rounds:
+            break
+        params -= model.learning_rate * scale * np.array([t.predict(X[:, cols]) for t in trees]).T
+        out[i] = model.Manifold(params.T).total_score(y)
+    return out
 
-keys = ["hadm_id", "snapshot_time"]
-settings = {
-    "hgb": (0.05, 100),
-    "wbc": (0.02, 250),
-    "plt": (0.02, 100),
-}
-features = json.loads((data_dir / "feature_columns.json").read_text())
 
-if not isinstance(features, list) or not features or len(set(features)) != len(features):
-    raise ValueError("Invalid feature list.")
+def plot_curve(ax, curve: pd.DataFrame, lab: str, settings: dict, n_best: int):
+    cols = ["inner_train_loss", "inner_val_loss", "val_loss"]
+    ax.plot(curve["round"], curve[cols[0]], color="#7f7f7f", lw=1.5, label="inner-train")
+    ax.plot(curve["round"], curve[cols[1]], color="#1f4e79", lw=2, label="inner-val (early stopping)")
+    ax.plot(curve["round"], curve[cols[2]], color="#c0504d", lw=1.5, ls="--", label="validation (monitor only)")
+    ax.axvline(n_best, color="black", lw=1, ls=":", label=f"chosen: {n_best} rounds")
+    lo = min(curve[cols].iloc[len(curve) // 10:].min())
+    hi = max(curve[cols].iloc[len(curve) // 10:].max())
+    ax.set_ylim(lo - 0.15 * (hi - lo), hi + 0.6 * (hi - lo))
+    ax.set_xlabel("boosting round")
+    score = settings.get("score", "nll")
+    ax.set_ylabel("mean negative log-likelihood" if score == "nll" else
+                  "mean CRPS" + (" (on log scale)" if settings["dist"] == "lognormal" else ""))
+    ax.set_title(f"{lab.upper()}: {settings['dist']}, {score.upper()}, lr {settings['learning_rate']}, "
+                 f"depth {settings['max_depth']}")
+    ax.legend(frameon=False, fontsize=8)
 
-for name in features:
-    if name in [*keys, "subject_id", "split"] or name.startswith(
-        ("next_", "stable_", "outcome_", "eligible_")
-    ):
-        raise ValueError(f"Unexpected model feature: {name}")
 
-columns = [*features, *keys, "split"]
-for lab in settings:
-    columns.extend([f"{lab}_last", f"next_{lab}", f"stable_{lab}"])
+def run_lab(data_dir: Path, out_dir: Path, lab: str, settings: dict) -> dict:
+    start = time.time()
+    features = read_features(data_dir)
+    train = load_lab(data_dir, lab, features, ["train"])
+    evaluation = load_lab(data_dir, lab, features, ["val", "test"])
+    is_inner_val = inner_split(train)
+    inner_train, inner_val = train.loc[~is_inner_val], train.loc[is_inner_val]
+    dist, score = settings["dist"], settings.get("score", "nll")
+    print(f"\n=== {lab.upper()}: {len(inner_train):,} inner-train, {len(inner_val):,} inner-val, "
+          f"{(evaluation.split == 'val').sum():,} val, {(evaluation.split == 'test').sum():,} test ===", flush=True)
 
-df = pd.read_parquet(
-    data_dir / "analysis_table.parquet",
-    columns=list(dict.fromkeys(columns)),
-    filters=[("split", "in", ["train", "val"])],
-    engine="pyarrow",
-)
+    prep = FeaturePrep(features).fit(inner_train)
+    X_fit, X_stop = prep.transform(inner_train), prep.transform(inner_val)
+    y_fit, y_stop = target(inner_train, lab, dist), target(inner_val, lab, dist)
+    print(f"{X_fit.shape[1]} model inputs ({X_fit.shape[1] - len(features)} missing-value indicators); "
+          f"settings {settings}", flush=True)
 
-metrics = []
-for lab, (learning_rate, rounds) in settings.items():
-    label = f"stable_{lab}"
-    target = f"next_{lab}"
-    train = df.loc[df["split"].eq("train") & df[label].notna()]
-    val = df.loc[df["split"].eq("val") & df[label].notna()]
-    print(f"\n=== {lab.upper()}: {len(train):,} train, {len(val):,} validation ===")
+    model = make_model(dist, settings["learning_rate"], settings["max_depth"], MAX_ROUNDS, score)
+    model.fit(X_fit, y_fit, X_val=X_stop, Y_val=y_stop, early_stopping_rounds=PATIENCE)
+    n_best = model.best_val_loss_itr + 1
+    n_run = len(model.base_models)
+    print(f"Early stopping: best inner-val {score.upper()} at round {n_best} of {n_run} run "
+          f"({(time.time() - start) / 60:.1f} min)", flush=True)
 
-    output = val[keys].copy()
-    if output.isna().any().any() or output.duplicated().any():
-        raise ValueError(f"Missing or duplicate snapshot keys for {lab}.")
+    # Loss curves over every round that was run.
+    sample = inner_train.sample(min(CURVE_SAMPLE, len(inner_train)), random_state=0)
+    val = evaluation.loc[evaluation.split == "val"]
+    curve = pd.DataFrame({
+        "round": np.arange(1, n_run + 1),
+        "inner_train_loss": staged_loss(model, prep.transform(sample), target(sample, lab, dist), n_run),
+        "inner_val_loss": next(iter(model.evals_result["val"].values()))[:n_run],
+        "val_loss": staged_loss(model, prep.transform(val), target(val, lab, dist), n_run),
+    })
+    curve.to_csv(out_dir / f"loss_curve_{lab}.csv", index=False)
+    fig, ax = plt.subplots(figsize=(6, 4.2))
+    plot_curve(ax, curve, lab, settings, n_best)
+    fig.tight_layout()
+    fig.savefig(out_dir / f"loss_curve_{lab}.png", dpi=150)
+    plt.close(fig)
 
-    y_train = train[label].to_numpy(dtype=int)
-    y_val = val[label].to_numpy(dtype=int)
-    next_train = train[target].to_numpy(dtype=float)
-    next_val = val[target].to_numpy(dtype=float)
-    lower, upper = stable_interval(val[f"{lab}_last"].to_numpy(dtype=float), lab)
+    # Evaluation on validation and test with the chosen number of rounds.
+    rows, predictions = [], []
+    for split in ("val", "test"):
+        part = evaluation.loc[evaluation.split == split]
+        pred = model.pred_dist(prep.transform(part), max_iter=n_best)
+        p = p_stable(pred, part, lab)
+        y = part[f"stable_{lab}"].to_numpy(dtype=int)
+        rows.append({"lab": lab, "split": split, "n": len(part), "stable_rate": y.mean(),
+                     **classification_metrics(y, p), "nll": mean_nll(pred, target(part, lab, dist)),
+                     "score": score, "dist": dist, "learning_rate": settings["learning_rate"],
+                     "max_depth": settings["max_depth"], "rounds": n_best})
+        predictions.append(part[KEYS].assign(split=split, **{f"p_ngboost_{lab}": p,
+                                                              f"pred_mean_{lab}": pred.mean(),
+                                                              f"pred_sd_{lab}": pred.std()}))
+    pd.concat(predictions).to_parquet(out_dir / f"{lab}_predictions.parquet", index=False)
+    with open(out_dir / f"ngboost_{lab}.pkl", "wb") as f:
+        pickle.dump({"model": model, "n_rounds": n_best, "prep": prep, "settings": settings}, f)
+    metrics = pd.DataFrame(rows)
+    metrics.to_csv(out_dir / f"metrics_{lab}.csv", index=False)
+    print(metrics.to_string(index=False, float_format=lambda v: f"{v:.4f}"), flush=True)
+    print(f"{lab.upper()} done in {(time.time() - start) / 60:.1f} min", flush=True)
+    return {"lab": lab, "n_best": n_best, "settings": settings}
 
-    if not all(np.isfinite(a).all() for a in (next_train, next_val, lower, upper)):
-        raise ValueError(f"Non-finite target or stability bound for {lab}.")
-    if not np.array_equal(((next_val >= lower) & (next_val <= upper)).astype(int), y_val):
-        raise ValueError(f"Stored stability labels do not match for {lab}.")
 
-    imputer = SimpleImputer(strategy="median")
-    X_train = imputer.fit_transform(train[features])
-    X_val = imputer.transform(val[features])
+def combine_outputs(out_dir: Path, best: dict):
+    """Rebuild the combined metrics table and loss-curve figure from whatever components are done."""
+    done = [lab for lab in LABS if (out_dir / f"metrics_{lab}.csv").exists()]
+    pd.concat([pd.read_csv(out_dir / f"metrics_{lab}.csv") for lab in done]).to_csv(
+        out_dir / "component_metrics.csv", index=False)
+    fig, axes = plt.subplots(1, len(done), figsize=(6 * len(done), 4.2), squeeze=False)
+    for ax, lab in zip(axes[0], done):
+        curve = pd.read_csv(out_dir / f"loss_curve_{lab}.csv")
+        n_best = int(pd.read_csv(out_dir / f"metrics_{lab}.csv")["rounds"].iloc[0])
+        plot_curve(ax, curve, lab, best[lab], n_best)
+    fig.tight_layout()
+    fig.savefig(out_dir / "loss_curves.png", dpi=150)
+    plt.close(fig)
 
-    print(f"Fitting NGBoost: learning_rate={learning_rate}, rounds={rounds}")
-    model = NGBRegressor(
-        Dist=Normal,
-        learning_rate=learning_rate,
-        n_estimators=rounds,
-        minibatch_frac=0.10,
-        random_state=42,
-        verbose=True,
-        verbose_eval=25,
-    )
-    with warnings.catch_warnings(record=True) as fit_warnings:
-        warnings.simplefilter("always", RuntimeWarning)
-        model.fit(X_train, next_train)
 
-    n_warnings = sum(issubclass(w.category, RuntimeWarning) for w in fit_warnings)
-    print(f"Fit runtime warnings: {n_warnings}")
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("data_dir", type=Path)
+    parser.add_argument("--out-dir", type=Path, default=Path.home() / "mimic_outputs" / "model_revision")
+    parser.add_argument("--labs", nargs="+", choices=LABS, default=LABS)
+    parser.add_argument("--params", default="best_params.json", help="settings file from tune_ngboost.py")
+    args = parser.parse_args()
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    params = next(p for p in (args.out_dir / args.params, args.out_dir.parent / args.params) if p.exists())
+    best = json.loads(params.read_text())
+    print(f"Settings from {params}", flush=True)
+    for lab in args.labs:
+        run_lab(args.data_dir, args.out_dir, lab, best[lab])
+    combine_outputs(args.out_dir, best)
+    print(f"\nSaved metrics, loss curves and predictions to {args.out_dir}")
 
-    dist = model.pred_dist(X_val)
-    mean = np.asarray(dist.loc, dtype=float).reshape(-1)
-    sd = np.asarray(dist.scale, dtype=float).reshape(-1)
-    variance = np.asarray(dist.var, dtype=float).reshape(-1)
-    if (
-        not np.isfinite(mean).all()
-        or not np.isfinite(sd).all()
-        or not np.isfinite(variance).all()
-        or np.any(sd <= 0)
-    ):
-        raise ValueError(f"Invalid predicted distribution for {lab}.")
-    p_ngboost = ndtr((upper - mean) / sd) - ndtr((lower - mean) / sd)
 
-    print("Fitting logistic regression...")
-    logistic = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
-    logistic.fit(X_train, y_train)
-    p_logistic = logistic.predict_proba(X_val)[:, 1]
-
-    for name, p in (("ngboost", p_ngboost), ("logistic", p_logistic)):
-        if not np.isfinite(p).all() or np.any((p < 0) | (p > 1)):
-            raise ValueError(f"Invalid probabilities for {lab}, {name}.")
-        output[f"p_{name}_{lab}"] = p
-        metrics.append({
-            "lab": lab,
-            "model": name,
-            "n_val": len(val),
-            "stable_rate": y_val.mean(),
-            "auroc": roc_auc_score(y_val, p),
-            "ap": average_precision_score(y_val, p),
-            "brier": brier_score_loss(y_val, p),
-        })
-
-    output[f"sd_ngboost_{lab}"] = sd
-    path = out_dir / f"{lab}_val_predictions.parquet"
-    output.to_parquet(path, index=False)
-    print(f"Saved {len(output):,} rows to {path}")
-
-result = pd.DataFrame(metrics)
-result.to_csv(out_dir / "component_validation_metrics.csv", index=False)
-print("\n=== Component validation metrics ===")
-print(result.to_string(index=False, float_format=lambda x: f"{x:.6f}"))
+if __name__ == "__main__":
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    main()
