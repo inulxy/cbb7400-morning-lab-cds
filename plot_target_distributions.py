@@ -20,6 +20,18 @@ from scipy import stats
 from cbc_model.prediction.ngboost_model import LOGNORMAL_FLOOR
 
 UNITS = {"wbc": "WBC next morning (K/uL)", "plt": "PLT next morning (K/uL)"}
+# Values are recorded in steps (WBC 0.1, PLT 1). Each histogram bin holds the same number of
+# steps and its edges fall halfway between two recorded values; equal-width bins that ignore
+# the steps hold one or two recorded values each and give a comb-like pattern.
+STEP = {"wbc": 0.1, "plt": 1.0}
+STEPS_PER_BIN = {"wbc": 2, "plt": 5}
+
+
+def aligned_edges(lo: float, hi: float, lab: str) -> np.ndarray:
+    """Bin edges on the original scale, halfway between recorded values, covering [lo, hi]."""
+    step, width = STEP[lab], STEP[lab] * STEPS_PER_BIN[lab]
+    start = (np.floor(lo / width) * width) - step / 2
+    return np.arange(start, hi + width, width)
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("data_dir", type=Path)
@@ -47,7 +59,7 @@ for i, lab in enumerate(UNITS):
     # Left: original scale, cut at the 99.5th percentile for display.
     ax = axes[i, 0]
     hi = np.quantile(y, 0.995)
-    ax.hist(y[y <= hi], bins=120, density=True, color="#9db4c8", edgecolor="none", label="observed")
+    ax.hist(y[y <= hi], bins=aligned_edges(0.0, hi, lab), density=True, color="#9db4c8", edgecolor="none", label="observed")
     x = np.linspace(max(1e-3, y.min()), hi, 600)
     ax.plot(x, stats.norm.pdf(x, mu, sd), color="#c0504d", lw=2, label=f"Normal fit (NLL {nll_normal:.3f})")
     ax.plot(x, stats.lognorm.pdf(x, s=log_sd, scale=np.exp(log_mu)), color="#1f4e79", lw=2,
@@ -61,7 +73,9 @@ for i, lab in enumerate(UNITS):
     ax = axes[i, 1]
     ly = np.log(y)
     lo_q, hi_q = np.quantile(ly, [0.0005, 0.9995])
-    ax.hist(ly[(ly >= lo_q) & (ly <= hi_q)], bins=120, density=True, color="#9db4c8", edgecolor="none",
+    edges = aligned_edges(np.exp(lo_q), np.exp(hi_q), lab)
+    edges = np.log(edges[edges > 0])
+    ax.hist(ly[(ly >= lo_q) & (ly <= hi_q)], bins=edges, density=True, color="#9db4c8", edgecolor="none",
             label="observed")
     xl = np.linspace(lo_q, hi_q, 600)
     ax.plot(xl, stats.norm.pdf(xl, log_mu, log_sd), color="#1f4e79", lw=2, label="Normal fit on log scale")
