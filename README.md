@@ -346,6 +346,7 @@ python tune_ngboost.py ~/mimic_outputs/cbc
 python run_component_validation.py ~/mimic_outputs/cbc
 python run_panel_validation.py ~/mimic_outputs/cbc
 python plot_calibration.py ~/mimic_outputs/cbc
+python evaluate_jiang_metrics.py ~/mimic_outputs/cbc
 ```
 
 | Script | Details | Outputs |
@@ -355,9 +356,12 @@ python plot_calibration.py ~/mimic_outputs/cbc
 | `run_component_validation.py` | Refit on all inner-train rows, early stopping on all inner-val rows (patience 100); loss per round; AUROC, AP, Brier and NLL on validation and test | `loss_curves.png`, `component_metrics.csv`, `<lab>_predictions.parquet`, `ngboost_<lab>.pkl` |
 | `run_panel_validation.py` | Panels ranked by the minimum of the three P(stable) (a ranking score, not a joint probability) | `panel_ranking_metrics.csv` |
 | `plot_calibration.py` | 10 equal-size bins of P(stable) per component, validation and test | `calibration.png`, `calibration_bins.csv` |
+| `evaluate_jiang_metrics.py` | The evaluation of Jiang et al. (2023): isotonic calibration fitted on validation; on test, precision-recall curves, calibration plots, recall at 90% precision (read off the test curve, and with the threshold fixed on validation), true value vs predicted median. For the project's (consensus) and Jiang's (symmetric) definition of stable | `jiang_metrics.csv`, `jiang_pr_calibration_<definition>.png`, `jiang_pred_vs_actual.png` |
 
 `<lab>_predictions.parquet` (P(stable), predicted mean and SD per row) is the input for the
-decision layer. It and `ngboost_<lab>.pkl` are derived from row-level MIMIC data: keep them
+decision layer. For LogNormal components the saved mean and SD are the moments of the predicted
+distribution; for a few rows with a very wide prediction they are huge, so use the median or
+quantiles (rebuilt as in `evaluate_jiang_metrics.py`) when a point value is needed. It and `ngboost_<lab>.pkl` are derived from row-level MIMIC data: keep them
 local and never commit them.
 
 ### 6.2 Sensitivity analysis: training loss (NLL vs CRPS)
@@ -404,6 +408,7 @@ tune_ngboost.py          NGBoost settings chosen on train only (inner-train / in
 run_component_validation.py   final NGBoost models: loss curves, validation and test metrics
 run_panel_validation.py  panel ranking metrics on validation and test
 plot_calibration.py      calibration of P(stable) on validation and test
+evaluate_jiang_metrics.py     Jiang et al. evaluation: isotonic calibration, PR curves, recall at 90% precision
 compare_scores.py        sensitivity: NLL vs CRPS training loss
 compare_dist_loss.py     sensitivity: distribution x loss for WBC and PLT
 check_crps_spread.py     sensitivity: near-zero spread in the CRPS models
