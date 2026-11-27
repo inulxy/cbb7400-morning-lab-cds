@@ -325,6 +325,9 @@ fixed seed. Settings chosen by `tune_ngboost.py`:
 | WBC | LogNormal | 0.01 | 3 | 3,174 |
 | PLT | LogNormal | 0.01 | 5 | 2,274 |
 
+The trained models and their predictions are frozen; [FROZEN_RESULTS.md](FROZEN_RESULTS.md) lists
+their test results, checksums and provenance (the files themselves stay off GitHub).
+
 **Data use (no leakage).** Train patients are split 80/20 (by patient, seed 7400) into
 inner-train and inner-val. All tuning, early stopping and missing-value fitting use only these
 two parts. The validation and test splits are used only to evaluate the final models; the
