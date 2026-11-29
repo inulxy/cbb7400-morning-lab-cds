@@ -350,6 +350,8 @@ python run_component_validation.py ~/mimic_outputs/cbc
 python run_panel_validation.py ~/mimic_outputs/cbc
 python plot_calibration.py ~/mimic_outputs/cbc
 python evaluate_jiang_metrics.py ~/mimic_outputs/cbc
+python bootstrap_test_metrics.py ~/mimic_outputs/cbc
+python feature_importance.py
 ```
 
 | Script | Details | Outputs |
@@ -359,6 +361,8 @@ python evaluate_jiang_metrics.py ~/mimic_outputs/cbc
 | `run_component_validation.py` | Refit on all inner-train rows, early stopping on all inner-val rows (patience 100); loss per round; AUROC, AP, Brier and NLL on validation and test | `loss_curves.png`, `component_metrics.csv`, `<lab>_predictions.parquet`, `ngboost_<lab>.pkl` |
 | `run_panel_validation.py` | Panels ranked by the minimum of the three P(stable) (a ranking score, not a joint probability) | `panel_ranking_metrics.csv` |
 | `plot_calibration.py` | 10 equal-size bins of P(stable) per component, validation and test | `calibration.png`, `calibration_bins.csv` |
+| `bootstrap_test_metrics.py` | 95% confidence intervals of the test AUROC, AP, Brier and NLL (components) and AUROC, AP (panel), by bootstrap over patients (1,000 resamples) | `bootstrap_test_ci.csv` |
+| `feature_importance.py` | Split-gain importance of each input for the location and the spread of each final model, counting trees up to the chosen round | `feature_importance.csv`, `feature_importance.png` |
 | `evaluate_jiang_metrics.py` | The evaluation of Jiang et al. (2023): isotonic calibration fitted on validation; on test, precision-recall curves, calibration plots, recall at 90% precision (read off the test curve, and with the threshold fixed on validation), true value vs predicted median. For the project's (consensus) and Jiang's (symmetric) definition of stable | `jiang_metrics.csv`, `jiang_pr_calibration_<definition>.png`, `jiang_pred_vs_actual.png` |
 
 `<lab>_predictions.parquet` (P(stable), predicted mean and SD per row) is the input for the
@@ -411,6 +415,8 @@ tune_ngboost.py          NGBoost settings chosen on train only (inner-train / in
 run_component_validation.py   final NGBoost models: loss curves, validation and test metrics
 run_panel_validation.py  panel ranking metrics on validation and test
 plot_calibration.py      calibration of P(stable) on validation and test
+bootstrap_test_metrics.py     95% CIs of the test metrics (patient bootstrap)
+feature_importance.py    split-gain importance per input and distribution parameter
 evaluate_jiang_metrics.py     Jiang et al. evaluation: isotonic calibration, PR curves, recall at 90% precision
 compare_scores.py        sensitivity: NLL vs CRPS training loss
 compare_dist_loss.py     sensitivity: distribution x loss for WBC and PLT
