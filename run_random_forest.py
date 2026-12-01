@@ -53,16 +53,74 @@ def curves(rows,path):
         ax.set(title=lab.upper(),xlabel="Maximum tree depth",ylabel="Validation AUROC"); ax.set_xticks(DEPTHS); ax.grid(alpha=.25); ax.legend(frameon=False,fontsize=8)
     fig.suptitle("Random forest validation search"); fig.tight_layout(); path.parent.mkdir(parents=True,exist_ok=True); fig.savefig(path,dpi=300,bbox_inches="tight"); plt.close(fig)
 
-def heatmap(rows,path):
-    fig,axes=plt.subplots(1,3,figsize=(12,3.7)); mats={l:np.array([[next(r["auroc"] for r in rows if r["lab"]==l and r["min_samples_leaf"]==m and r["max_depth"]==d) for d in DEPTHS] for m in LEAVES]) for l in LABS}
-    lo=min(float(m.min()) for m in mats.values()); hi=max(float(m.max()) for m in mats.values())
-    for ax,lab in zip(axes,LABS):
-        mat=mats[lab]; image=ax.imshow(mat,aspect="auto",cmap="Blues",vmin=lo,vmax=hi)
-        for i in range(len(LEAVES)):
-            for j in range(len(DEPTHS)): ax.text(j,i,f"{mat[i,j]:.4f}",ha="center",va="center",fontsize=8,color="white" if mat[i,j]>(lo+hi)/2 else "black")
-        ax.set(title=lab.upper(),xlabel="max_depth",ylabel="min_samples_leaf"); ax.set_xticks(range(len(DEPTHS)),DEPTHS); ax.set_yticks(range(len(LEAVES)),LEAVES)
-    fig.colorbar(image,ax=axes,shrink=.75,label="Validation AUROC"); fig.suptitle("Random forest complete validation grid"); fig.subplots_adjust(left=.07,right=.9,bottom=.18,top=.82,wspace=.35); path.parent.mkdir(parents=True,exist_ok=True); fig.savefig(path,dpi=300,bbox_inches="tight"); plt.close(fig)
+def heatmap(rows, path):
+    fig, axes = plt.subplots(
+        1, 3,
+        figsize=(13, 3.7),
+        constrained_layout=True
+    )
 
+    mats = {
+        l: np.array([
+            [
+                next(
+                    r["auroc"] for r in rows
+                    if r["lab"] == l
+                    and r["min_samples_leaf"] == m
+                    and r["max_depth"] == d
+                )
+                for d in DEPTHS
+            ]
+            for m in LEAVES
+        ])
+        for l in LABS
+    }
+
+    lo = min(float(m.min()) for m in mats.values())
+    hi = max(float(m.max()) for m in mats.values())
+
+    for ax, lab in zip(axes, LABS):
+        mat = mats[lab]
+
+        image = ax.imshow(
+            mat,
+            aspect="auto",
+            cmap="Blues",
+            vmin=lo,
+            vmax=hi
+        )
+
+        for i in range(len(LEAVES)):
+            for j in range(len(DEPTHS)):
+                ax.text(
+                    j, i, f"{mat[i, j]:.4f}",
+                    ha="center",
+                    va="center",
+                    fontsize=8,
+                    color="white" if mat[i, j] > (lo + hi) / 2 else "black"
+                )
+
+        ax.set(
+            title=lab.upper(),
+            xlabel="max_depth",
+            ylabel="min_samples_leaf"
+        )
+        ax.set_xticks(range(len(DEPTHS)), DEPTHS)
+        ax.set_yticks(range(len(LEAVES)), LEAVES)
+
+    fig.colorbar(
+        image,
+        ax=axes,
+        shrink=0.75,
+        pad=0.03,
+        label="Validation AUROC"
+    )
+
+    fig.suptitle("Random forest complete validation grid")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    
 def report(rows):
     print("Selection rule: maximum full-precision validation AUROC (shallower depth, then larger leaf, break exact ties).")
     for lab in LABS:

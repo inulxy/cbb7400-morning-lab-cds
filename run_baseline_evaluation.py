@@ -20,25 +20,19 @@ import argparse
 import json
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import pandas as pd
-from sklearn.calibration import calibration_curve
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
-    precision_recall_curve,
     roc_auc_score,
-    roc_curve,
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from cbc_model.prediction.ngboost_model import KEYS, FeaturePrep, load_lab, read_features
+from plot_model_comparison import plot_calibration, plot_pr, plot_roc
 
 SEED = 7400
 LABS = ("hgb", "wbc", "plt")
@@ -50,7 +44,6 @@ RF_PARAMS = {
     "plt": {"max_depth": 20, "min_samples_leaf": 20},
 }
 RF_ESTIMATORS = 100
-CALIBRATION_BINS = 10
 
 
 def make_estimator(model_name: str, lab: str):
@@ -135,66 +128,6 @@ def evaluate(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return metrics, predictions
 
 
-def plot_roc(predictions: pd.DataFrame, path: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4))
-    for ax, lab in zip(axes, LABS):
-        for model_name, color in zip(MODELS, ("#35618f", "#d95f02")):
-            part = predictions.query("lab == @lab and model == @model_name")
-            fpr, tpr, _ = roc_curve(part["y_true"], part["probability"])
-            area = roc_auc_score(part["y_true"], part["probability"])
-            ax.plot(fpr, tpr, lw=2, color=color, label=f"{model_name.upper()} ({area:.3f})")
-        ax.plot([0, 1], [0, 1], color="0.65", ls="--", lw=1)
-        ax.set(title=lab.upper(), xlabel="False-positive rate", ylabel="True-positive rate")
-        ax.legend(frameon=False)
-        ax.grid(alpha=0.2)
-    fig.suptitle("Test ROC curves (area in legend)")
-    fig.tight_layout()
-    fig.savefig(path, dpi=300, bbox_inches="tight")
-    plt.close(fig)
-
-
-def plot_pr(predictions: pd.DataFrame, path: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4))
-    for ax, lab in zip(axes, LABS):
-        prevalence = None
-        for model_name, color in zip(MODELS, ("#35618f", "#d95f02")):
-            part = predictions.query("lab == @lab and model == @model_name")
-            precision, recall, _ = precision_recall_curve(part["y_true"], part["probability"])
-            area = average_precision_score(part["y_true"], part["probability"])
-            prevalence = float(part["y_true"].mean())
-            ax.plot(recall, precision, lw=2, color=color, label=f"{model_name.upper()} ({area:.3f})")
-        ax.axhline(prevalence, color="0.65", ls="--", lw=1, label="prevalence")
-        ax.set(title=lab.upper(), xlabel="Recall", ylabel="Precision", xlim=(0, 1), ylim=(0, 1.01))
-        ax.legend(frameon=False)
-        ax.grid(alpha=0.2)
-    fig.suptitle("Test precision-recall curves (AP in legend)")
-    fig.tight_layout()
-    fig.savefig(path, dpi=300, bbox_inches="tight")
-    plt.close(fig)
-
-
-def plot_calibration(predictions: pd.DataFrame, path: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4))
-    for ax, lab in zip(axes, LABS):
-        for model_name, color in zip(MODELS, ("#35618f", "#d95f02")):
-            part = predictions.query("lab == @lab and model == @model_name")
-            observed, predicted = calibration_curve(
-                part["y_true"], part["probability"], n_bins=CALIBRATION_BINS, strategy="quantile"
-            )
-            brier = brier_score_loss(part["y_true"], part["probability"])
-            ax.plot(predicted, observed, marker="o", lw=2, color=color,
-                    label=f"{model_name.upper()} ({brier:.3f})")
-        ax.plot([0, 1], [0, 1], color="0.65", ls="--", lw=1)
-        ax.set(title=lab.upper(), xlabel="Mean predicted probability",
-               ylabel="Observed stable proportion", xlim=(0, 1), ylim=(0, 1))
-        ax.legend(frameon=False)
-        ax.grid(alpha=0.2)
-    fig.suptitle(f"Test calibration ({CALIBRATION_BINS} equal-frequency bins; Brier in legend)")
-    fig.tight_layout()
-    fig.savefig(path, dpi=300, bbox_inches="tight")
-    plt.close(fig)
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data_dir", type=Path, nargs="?", help="Directory containing analysis_table.parquet")
@@ -223,9 +156,9 @@ def main() -> None:
     metrics, predictions = evaluate(args.data_dir)
     metrics.to_csv(args.out_dir / "baseline_test_metrics.csv", index=False)
     predictions.to_csv(args.out_dir / "baseline_test_predictions.csv", index=False)
-    plot_roc(predictions, args.out_dir / "baseline_test_roc.png")
-    plot_pr(predictions, args.out_dir / "baseline_test_pr.png")
-    plot_calibration(predictions, args.out_dir / "baseline_test_calibration.png")
+    plot_roc(predictions, args.out_dir / "baseline_test_roc.png", metrics)
+    plot_pr(predictions, args.out_dir / "baseline_test_pr.png", metrics)
+    plot_calibration(predictions, args.out_dir / "baseline_test_calibration.png", metrics)
     print(f"Saved 6 metric rows, predictions, and three figures to {args.out_dir}")
 
 

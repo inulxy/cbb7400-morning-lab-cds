@@ -406,6 +406,9 @@ run_preprocess.py        runs the preprocessing end to end and writes the analys
 plot_target_distributions.py  WBC / PLT target distributions with Normal and LogNormal fits
 tune_ngboost.py          NGBoost settings chosen on train only (inner-train / inner-val)
 run_component_validation.py   final NGBoost models: loss curves, validation and test metrics
+run_baseline_evaluation.py    fixed LR/RF training and held-out test prediction cache
+plot_model_comparison.py      cache-only LR/RF/NGBoost ROC, PR and calibration figures
+README_baseline_evaluation.md benchmark training, plotting inputs and reproduction commands
 run_panel_validation.py  panel ranking metrics on validation and test
 plot_calibration.py      calibration of P(stable) on validation and test
 evaluate_jiang_metrics.py     Jiang et al. evaluation: isotonic calibration, PR curves, recall at 90% precision

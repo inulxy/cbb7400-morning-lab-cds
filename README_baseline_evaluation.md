@@ -1,4 +1,4 @@
-# Final LR/RF test evaluation
+# Final LR/RF test evaluation and three-model plots
 
 `run_baseline_evaluation.py` fits the locked logistic-regression (LR) and
 random-forest (RF) baselines and evaluates them once on the held-out test set.
@@ -65,3 +65,45 @@ The output directory contains:
 
 The script deliberately has no option to tune on test or to choose parameters
 from test metrics.
+
+## Plot without training
+
+`plot_model_comparison.py` is the independent plotting entry point. It reads
+the cached LR/RF predictions and metrics plus aggregate NGBoost coordinates;
+it does not load the analysis table, fit preprocessing, or train a model.
+
+From the repository root:
+
+```bash
+python plot_model_comparison.py \
+  --ngboost-curves ../副本ngboost_test_curves.xlsx \
+  --out-dir baseline_evaluation
+```
+
+The default cached inputs are
+`baseline_evaluation/baseline_test_predictions.csv` and
+`baseline_evaluation/baseline_test_metrics.csv`. Override them with
+`--predictions` and `--metrics`; use `--prefix` to change the new filenames.
+The command creates `three_model_test_roc.png`, `three_model_test_pr.png`, and
+`three_model_test_calibration.png`, leaving the original baseline figures
+untouched.
+
+The workbook must contain the `ngboost_test_curves` sheet with all nine
+curve/lab groups (ROC, PR, calibration x HGB, WBC, PLT). Coordinates undergo
+explicit numeric conversion and checks for missing values, bounds, point count,
+and order. PR coordinates are plotted exactly as supplied: no endpoint is
+invented, and AP is not recomputed from downsampled coordinates.
+
+NGBoost legend values are the frozen final-test metrics recorded for this
+benchmark: HGB AUROC/AP/Brier `0.8061/0.9609/0.0907`, WBC
+`0.7579/0.9147/0.1409`, and PLT `0.8137/0.9661/0.0916`. LR/RF legend values are
+read from the cached metric CSV only after they are recomputed from the cached
+predictions and shown to match.
+
+LR/RF calibration is recomputed with ten equal-frequency bins. The NGBoost
+workbook contains aggregate calibration coordinates but does not establish its
+binning strategy, so the combined calibration title intentionally makes no
+claim that all three models use equal-frequency bins. The three labs use their
+own eligible test-row sets; within each lab the LR and RF cached labels and
+sample sizes match, while the aggregate NGBoost workbook cannot independently
+prove row-level sample identity.
