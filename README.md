@@ -6,12 +6,13 @@ The project asks, at 8 pm, whether each component of an adult ward patient's nex
 CBC (hemoglobin, WBC, platelets) will be **stable** compared with the last result, so that
 evening lab review can safely skip or narrow the draw.
 
-This repository holds the **preprocessing** and the **prediction layer**. The preprocessing turns
+This repository holds the **preprocessing**, **prediction**, and **benchmarking** layers. The preprocessing turns
 the MIMIC-IV hosp tables into one analysis table: one row per patient-evening, with the features
 known at 8 pm, the next-morning CBC, the stability labels and safety outcomes. The prediction
 layer fits one NGBoost model per CBC component and gives P(stable) for each component
-([section 6](#6-prediction-layer-ngboost-component-models)). The decision layer (hard rules,
-thresholds, coverage, safety outcomes) is not in this branch.
+([section 6](#6-prediction-layer-ngboost-component-models)). Logistic-regression and random-forest
+baselines provide a locked held-out-test benchmark against NGBoost ([section 7](#7-baseline-models-and-benchmarking)).
+The decision layer (hard rules, thresholds, coverage, safety outcomes) is not in this branch.
 
 ## Contents
 
@@ -21,9 +22,10 @@ thresholds, coverage, safety outcomes) is not in this branch.
 4. [Running the preprocessing](#4-running-the-preprocessing)
 5. [Preprocessing in detail](#5-preprocessing-in-detail)
 6. [Prediction layer (NGBoost component models)](#6-prediction-layer-ngboost-component-models)
-7. [Code layout](#7-code-layout)
-8. [Troubleshooting](#8-troubleshooting)
-9. [References](#9-references)
+7. [Baseline models and benchmarking](#7-baseline-models-and-benchmarking)
+8. [Code layout](#8-code-layout)
+9. [Troubleshooting](#9-troubleshooting)
+10. [References](#10-references)
 
 ## 1. Pipeline overview
 
@@ -389,7 +391,113 @@ python check_crps_spread.py ~/mimic_outputs/cbc
 Result: CRPS lowered the Brier score slightly (by 0.0003 to 0.0014) but predicted a near-zero
 spread for some rows, with overconfident P(stable). The final models therefore use the NLL.
 
-## 7. Code layout
+## 7. Baseline Models and Benchmarking
+
+The logistic-regression (LR) and random-forest (RF) baselines reuse `read_features`, `load_lab`,
+and `FeaturePrep` from `cbc_model/prediction/ngboost_model.py`. Therefore, eligible
+`stable_<lab>` rows, feature order, count handling, median imputation, and missingness indicators
+match the NGBoost pipeline.
+
+### 7.1 Train/validation tuning
+
+The tuning scripts request only the official `train` and `val` splits, never `test`. They fit
+`FeaturePrep` on train, checkpoint AUROC, average precision (AP), and Brier score after every fit
+at full Python float precision, and select settings using unrounded validation AUROC.
+
+Run the complete searches from the repository root (the data directory must contain
+`analysis_table.parquet` and `feature_columns.json`):
+
+```bash
+python run_logistic_regression.py --tune --data-dir mimic_outputs/cbc
+python run_random_forest.py --tune --data-dir mimic_outputs/cbc
+```
+
+Continue an interrupted search by skipping settings already present in the result CSVs:
+
+```bash
+python run_logistic_regression.py --tune --resume --data-dir mimic_outputs/cbc
+python run_random_forest.py --tune --resume --data-dir mimic_outputs/cbc
+```
+
+Regenerate figures without fitting models:
+
+```bash
+python run_logistic_regression.py --plot-only
+python run_random_forest.py --plot-only
+```
+
+Use `--output-dir DIR` to replace the default `tuning_results/`. LR evaluates
+`C = 0.01, 0.1, 1, 10`. RF evaluates the complete `max_depth = 8, 12, 16, 20` by
+`min_samples_leaf = 10, 20, 50` grid with 100 trees, `max_features="sqrt"`, and
+`random_state=7400`. Outputs are `lr_validation_search.csv`, `lr_c_vs_auroc.png`,
+`rf_validation_search.csv`, `rf_depth_vs_auroc.png`, and `rf_validation_heatmap.png`.
+
+### 7.2 Locked final LR/RF evaluation
+
+`run_baseline_evaluation.py` does not read tuning CSVs or select settings at runtime. Its fixed
+settings are:
+
+| Lab | LR `C` | RF `max_depth` | RF `min_samples_leaf` |
+|---|---:|---:|---:|
+| HGB | 0.1 | 20 | 20 |
+| WBC | 0.1 | 20 | 10 |
+| PLT | 1.0 | 20 | 20 |
+
+Every RF also uses 100 trees, `max_features="sqrt"`, and `random_state=7400`; every LR uses
+`max_iter=1000` and `random_state=7400`. LR/RF fit preprocessing and the classifier on the
+official train split only. Validation is not added to training, and test is loaded only for the
+single final evaluation. LR/RF have no early stopping, so they use all official train rows. This
+matches the NGBoost protocol at the official-split level: NGBoost develops its model with an
+inner-train/inner-val split inside official train, monitors official validation, and evaluates on
+official test.
+
+Check the locked configuration without reading clinical data or fitting a model, then run the
+evaluation:
+
+```bash
+python run_baseline_evaluation.py --check-config
+python run_baseline_evaluation.py mimic_outputs/cbc --out-dir baseline_evaluation
+```
+
+The output directory contains `baseline_test_metrics.csv` (exactly six LR/RF x lab rows),
+`baseline_test_predictions.csv` (keys, subject, lab, model, label, and probability), and baseline
+ROC, precision-recall, and calibration figures. Calibration uses ten equal-frequency bins. The
+script has no option to tune on test or select parameters from test metrics.
+
+### 7.3 Three-model comparison from cached results
+
+`plot_model_comparison.py` does not load the analysis table, fit preprocessing, or train a model.
+It combines cached LR/RF predictions and metrics with aggregate NGBoost curve coordinates:
+
+```bash
+python plot_model_comparison.py \
+  --ngboost-curves results/ngboost_test_curves.xlsx \
+  --out-dir baseline_evaluation
+```
+
+By default it reads `baseline_evaluation/baseline_test_predictions.csv` and
+`baseline_evaluation/baseline_test_metrics.csv`. Override these with `--predictions` and
+`--metrics`, and use `--prefix` to change the output names. It writes
+`three_model_test_roc.png`, `three_model_test_pr.png`, and
+`three_model_test_calibration.png` without overwriting the baseline-only figures.
+
+The workbook must contain an `ngboost_test_curves` sheet with all nine curve/lab groups (ROC,
+PR, and calibration for HGB, WBC, and PLT). The script validates numeric conversion, missing
+values, bounds, point counts, and coordinate order. It plots supplied PR coordinates without
+inventing an endpoint or recomputing AP from downsampled coordinates.
+
+Frozen NGBoost final-test legend metrics are HGB AUROC/AP/Brier
+`0.8061/0.9609/0.0907`, WBC `0.7579/0.9147/0.1409`, and PLT
+`0.8137/0.9661/0.0916`. LR/RF legend metrics are accepted only after recomputation from cached
+predictions matches the cached metrics. LR/RF calibration is recomputed with ten equal-frequency
+bins. Because the aggregate NGBoost workbook does not establish its binning method, the combined
+calibration title does not claim equal-frequency binning for all three models.
+
+The three labs have different eligible test-row sets. Within a lab, cached LR and RF labels and
+sample sizes must match. Aggregate NGBoost coordinates cannot independently establish row-level
+sample identity with the LR/RF cache, so comparisons retain that limitation.
+
+## 8. Code layout
 
 ```
 cbc_model/
@@ -406,8 +514,11 @@ run_preprocess.py        runs the preprocessing end to end and writes the analys
 plot_target_distributions.py  WBC / PLT target distributions with Normal and LogNormal fits
 tune_ngboost.py          NGBoost settings chosen on train only (inner-train / inner-val)
 run_component_validation.py   final NGBoost models: loss curves, validation and test metrics
+run_logistic_regression.py    LR train/validation search and validation plot
+run_random_forest.py          RF train/validation grid and validation plots
 run_baseline_evaluation.py    fixed LR/RF training and held-out test prediction cache
 plot_model_comparison.py      cache-only LR/RF/NGBoost ROC, PR and calibration figures
+README_tuning.md              standalone LR/RF tuning notes (retained for reference)
 README_baseline_evaluation.md benchmark training, plotting inputs and reproduction commands
 run_panel_validation.py  panel ranking metrics on validation and test
 plot_calibration.py      calibration of P(stable) on validation and test
@@ -420,7 +531,7 @@ tests/
   test_pipeline.py         unit checks, item ID check and leakage (timing) checks
 ```
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -430,7 +541,7 @@ tests/
 | Out of memory, or the machine becomes very slow | Add `--memory-limit 4GB` and close other programs |
 | Counts differ from the table in 4.1 | Check that you use MIMIC-IV v3.1 and the latest code (`git pull`); delete `cache/` in the output folder if it came from an older run |
 
-## 9. References
+## 10. References
 
 - Johnson A, et al. MIMIC-IV (version 3.1). PhysioNet. https://doi.org/10.13026/kpb9-mt58
 - Jiang et al. Probabilistic prediction of laboratory test information yield. AMIA Annual Symposium, 2023.
