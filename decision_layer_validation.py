@@ -1,23 +1,27 @@
 """Retrospective validation summary for the reusable CBC decision layer.
 
-Run in the project folder after placing decision_layer_clean.py beside it:
-    python run_decision_layer_validation.py
+Run in the project folder, next to decision_layer_final.py:
+    python decision_layer_validation.py
 
-Reads local MIMIC-derived data and component predictions. Prints ONLY aggregate
+Reads the local analysis table and the final NGBoost component predictions
+(~/mimic_outputs/model_revision/<lab>_predictions.parquet, validation rows only). Prints ONLY aggregate
 results; no row-level patient data is exported or displayed.
 """
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from decision_layer_clean import (
+from decision_layer_final import (
+    PROBABILITY_COLUMNS,
     RECOMMENDATION_ORDER,
+    STABILITY_THRESHOLD,
     apply_decision_layer,
 )
 
-DATA_DIR = Path.home() / "mimic_outputs" / "cbc"
-PRED_DIR = Path.home() / "cbb7400-panel-validation-v1"
+DATA_DIR = Path.home() / "mimic_outputs" / "cbc_v2"
+PRED_DIR = Path.home() / "mimic_outputs" / "model_revision"
 KEYS = ["hadm_id", "snapshot_time"]
 
 
@@ -26,8 +30,9 @@ def load_validation_data() -> pd.DataFrame:
     predictions = None
     for lab in ("hgb", "wbc", "plt"):
         column = f"p_ngboost_{lab}"
-        path = PRED_DIR / f"{lab}_val_predictions.parquet"
-        part = pd.read_parquet(path, columns=KEYS + [column])
+        path = PRED_DIR / f"{lab}_predictions.parquet"
+        part = pd.read_parquet(path, columns=KEYS + ["split", column])
+        part = part.loc[part["split"].eq("val"), KEYS + [column]]
         if part[KEYS].isna().any().any() or part.duplicated(KEYS).any():
             raise ValueError(f"Missing/duplicate prediction keys: {path.name}")
         predictions = (
@@ -44,6 +49,19 @@ def load_validation_data() -> pd.DataFrame:
     print(f"Matched prediction rows: {len(predictions):,}")
     print(f"Final validation rows: {len(merged):,}")
     return merged
+
+
+def select_threshold(df: pd.DataFrame, target: float = 0.90, min_omitted: int = 10) -> float:
+    """Lowest threshold on min(P(stable)) with >= target all-stable among omissions (no rules)."""
+    score = df[PROBABILITY_COLUMNS].min(axis=1).to_numpy()
+    stable = df[["stable_hgb", "stable_wbc", "stable_plt"]].eq(1).all(axis=1).to_numpy()
+    order = np.argsort(-score, kind="stable")
+    precision = np.cumsum(stable[order]) / np.arange(1, len(score) + 1)
+    ok = np.flatnonzero(precision >= target)
+    ok = ok[ok >= min_omitted - 1]
+    if not len(ok):
+        raise ValueError("No threshold reaches the target precision.")
+    return float(score[order][ok.max()])
 
 
 def precision_by_recommendation(df: pd.DataFrame) -> pd.DataFrame:
@@ -99,7 +117,10 @@ def outcomes_among_omissions(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> None:
-    df = apply_decision_layer(load_validation_data())
+    df = load_validation_data()
+    print(f"Threshold re-derived on validation: {select_threshold(df):.6f} "
+          f"(STABILITY_THRESHOLD = {STABILITY_THRESHOLD})")
+    df = apply_decision_layer(df)
     print("\n--- Safety rule triggers ---")
     rule_cols = [c for c in df if c.startswith("R") and "_" in c and c[1:2].isdigit()]
     print(df[rule_cols].sum().sort_values(ascending=False).to_string())

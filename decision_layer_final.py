@@ -7,8 +7,12 @@ only hemoglobin (not hematocrit) was modeled.
 import numpy as np
 import pandas as pd
 
-# Threshold selected on the validation set; keep fixed for any held-out test.
-STABILITY_THRESHOLD = 0.870938
+# Threshold selected on the validation set with the final NGBoost models
+# (~/mimic_outputs/model_revision): the lowest threshold on min(P(stable)) at which at
+# least 90% of omitted CBCs are stable in all three components, before safety rules.
+# Re-derived by select_threshold() in decision_layer_validation.py. Keep fixed for the test set.
+# (0.870938 was the same rule applied to the earlier, pre-revision predictions.)
+STABILITY_THRESHOLD = 0.906945
 
 PROBABILITY_COLUMNS = ["p_ngboost_hgb", "p_ngboost_wbc", "p_ngboost_plt"]
 SAFETY_COLUMNS = [
