@@ -1,13 +1,14 @@
 """Retrospective validation summary for the reusable CBC decision layer.
 
 Run in the project folder, next to decision_layer_final.py:
-    python decision_layer_validation.py
+    python decision_layer_validation.py [--data-dir ~/mimic_outputs/cbc] [--pred-dir ~/mimic_outputs/model_revision]
 
 Reads the local analysis table and the final NGBoost component predictions
 (~/mimic_outputs/model_revision/<lab>_predictions.parquet, validation rows only). Prints ONLY aggregate
 results; no row-level patient data is exported or displayed.
 """
 
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -20,17 +21,17 @@ from decision_layer_final import (
     apply_decision_layer,
 )
 
-DATA_DIR = Path.home() / "mimic_outputs" / "cbc_v2"
-PRED_DIR = Path.home() / "mimic_outputs" / "model_revision"
+DATA_DIR = Path.home() / "mimic_outputs" / "cbc"               # run_preprocess.py output
+PRED_DIR = Path.home() / "mimic_outputs" / "model_revision"    # run_component_validation.py output
 KEYS = ["hadm_id", "snapshot_time"]
 
 
-def load_validation_data() -> pd.DataFrame:
+def load_validation_data(data_dir: Path = DATA_DIR, pred_dir: Path = PRED_DIR) -> pd.DataFrame:
     """Join the component predictions to the validation cohort."""
     predictions = None
     for lab in ("hgb", "wbc", "plt"):
         column = f"p_ngboost_{lab}"
-        path = PRED_DIR / f"{lab}_predictions.parquet"
+        path = pred_dir / f"{lab}_predictions.parquet"
         part = pd.read_parquet(path, columns=KEYS + ["split", column])
         part = part.loc[part["split"].eq("val"), KEYS + [column]]
         if part[KEYS].isna().any().any() or part.duplicated(KEYS).any():
@@ -41,7 +42,7 @@ def load_validation_data() -> pd.DataFrame:
         )
 
     # Filter before joining; eligibility follows the original component scripts.
-    analysis = pd.read_parquet(DATA_DIR / "analysis_table.parquet")
+    analysis = pd.read_parquet(data_dir / "analysis_table.parquet")
     analysis = analysis.loc[analysis["split"].eq("val")].copy()
     if analysis.duplicated(KEYS).any():
         raise ValueError("Duplicate patient-evening keys in analysis table")
@@ -117,7 +118,11 @@ def outcomes_among_omissions(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> None:
-    df = load_validation_data()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--pred-dir", type=Path, default=PRED_DIR)
+    args = parser.parse_args()
+    df = load_validation_data(args.data_dir.expanduser(), args.pred_dir.expanduser())
     print(f"Threshold re-derived on validation: {select_threshold(df):.6f} "
           f"(STABILITY_THRESHOLD = {STABILITY_THRESHOLD})")
     df = apply_decision_layer(df)

@@ -1,9 +1,11 @@
 """Decision-level evaluation of the CBC decision layer on the validation and test sets.
 
-    python evaluate_decision_layer.py [--n-boot 1000] [--out-dir ~/mimic_outputs/decision_layer_eval]
+    python evaluate_decision_layer.py [--data-dir ~/mimic_outputs/cbc] [--pred-dir ~/mimic_outputs/model_revision] \
+        [--n-boot 1000] [--out-dir ~/mimic_outputs/decision_layer_eval] [--retune]
 
 - Threshold: STABILITY_THRESHOLD from decision_layer_final.py, chosen on the validation set
-  (checked here with select_threshold); the test set is only evaluated with it.
+  (checked here with select_threshold); the test set is only evaluated with it. With --retune
+  (retrained models), the threshold re-selected on validation is used instead.
 - Snapshots without all three component predictions (last value too old or out of range)
   are counted as "Retain CBC" so rates are reported against every snapshot as well.
 - A skipped component is correct when its next-morning value was stable; an omitted CBC is
@@ -30,7 +32,7 @@ from decision_layer_final import (
 )
 from decision_layer_validation import select_threshold
 
-DATA_DIR = Path.home() / "mimic_outputs" / "cbc_v2"
+DATA_DIR = Path.home() / "mimic_outputs" / "cbc"
 PRED_DIR = Path.home() / "mimic_outputs" / "model_revision"
 KEYS = ["hadm_id", "snapshot_time"]
 LABS = ("hgb", "wbc", "plt")
@@ -79,15 +81,15 @@ class Bootstrap:
 
 
 # ----------------------------------------------------------------------------- data
-def load() -> pd.DataFrame:
+def load(data_dir: Path = DATA_DIR, pred_dir: Path = PRED_DIR) -> pd.DataFrame:
     cols = (["subject_id", *KEYS, "split", *OUTCOMES, *SAFETY_COLUMNS]
             + [f"{p}_{lab}" for lab in LABS for p in ("stable", "next")]
             + [f"{lab}_prev" for lab in LABS])
-    table = pd.read_parquet(DATA_DIR / "analysis_table.parquet", columns=list(dict.fromkeys(cols)),
+    table = pd.read_parquet(data_dir / "analysis_table.parquet", columns=list(dict.fromkeys(cols)),
                             filters=[("split", "in", ["val", "test"])])
     preds = None
     for lab in LABS:
-        part = pd.read_parquet(PRED_DIR / f"{lab}_predictions.parquet",
+        part = pd.read_parquet(pred_dir / f"{lab}_predictions.parquet",
                                columns=[*KEYS, "split", f"p_ngboost_{lab}"])
         part = part.loc[part["split"].isin(["val", "test"]), [*KEYS, f"p_ngboost_{lab}"]]
         preds = part if preds is None else preds.merge(part, on=KEYS, how="inner", validate="one_to_one")
@@ -264,22 +266,32 @@ def sensitivity(val: pd.DataFrame, test: pd.DataFrame) -> pd.DataFrame:
 # ----------------------------------------------------------------------------- main
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--pred-dir", type=Path, default=PRED_DIR)
     parser.add_argument("--n-boot", type=int, default=1000)
+    parser.add_argument("--retune", action="store_true",
+                        help="use the threshold re-selected on validation (for retrained models) "
+                             "instead of requiring it to equal STABILITY_THRESHOLD")
     parser.add_argument("--out-dir", type=Path, default=Path.home() / "mimic_outputs" / "decision_layer_eval")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 250); pd.set_option("display.max_columns", 30)
 
-    df = load()
+    df = load(args.data_dir.expanduser(), args.pred_dir.expanduser())
     val, test = df.loc[df["split"].eq("val")].copy(), df.loc[df["split"].eq("test")].copy()
     t_val = select_threshold(val.loc[val["scored"]])
     print(f"Threshold: {STABILITY_THRESHOLD} (re-derived on val: {t_val:.6f})")
-    if abs(t_val - STABILITY_THRESHOLD) > 1e-5:
-        raise ValueError("STABILITY_THRESHOLD does not match the validation-set selection.")
+    threshold = STABILITY_THRESHOLD
+    if args.retune:
+        threshold = t_val
+        print(f"--retune: using {threshold:.6f}")
+    elif abs(t_val - STABILITY_THRESHOLD) > 1e-5:
+        raise ValueError("STABILITY_THRESHOLD does not match the validation-set selection "
+                         "(retrained models? use --retune).")
 
     tables = {}
     for name, part in (("val", val), ("test", test)):
-        d = decide(part, STABILITY_THRESHOLD)
+        d = decide(part, threshold)
         boot = Bootstrap(d["subject_id"], args.n_boot)
         print(f"\n================ {name.upper()}: {len(d):,} snapshots, {int(d['scored'].sum()):,} scored "
               f"(all three predictions), {d['subject_id'].nunique():,} patients")

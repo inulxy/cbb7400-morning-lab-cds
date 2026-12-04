@@ -80,7 +80,8 @@ def evaluate(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
         for model_name in MODELS:
             estimator = make_estimator(model_name, lab)
             estimator.fit(x_train, y_train)
-            probability = estimator.predict_proba(x_test)[:, 1]
+            # float64, so the saved predictions reproduce the saved metrics exactly
+            probability = estimator.predict_proba(x_test)[:, 1].astype("float64")
             settings = (
                 {"C": LR_C[lab]}
                 if model_name == "lr"

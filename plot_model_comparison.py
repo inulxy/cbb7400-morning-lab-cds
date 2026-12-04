@@ -70,7 +70,10 @@ def validate_baselines(predictions: pd.DataFrame, metrics: pd.DataFrame) -> None
 
 
 def load_ngboost_curves(path: Path) -> pd.DataFrame:
-    curves = pd.read_excel(path, sheet_name="ngboost_test_curves")
+    if path.suffix.lower() == ".csv":          # written by export_benchmark_curves.py
+        curves = pd.read_csv(path)
+    else:
+        curves = pd.read_excel(path, sheet_name="ngboost_test_curves")
     required = {"curve", "lab", *(column for pair in CURVE_COLUMNS.values() for column in pair)}
     if missing := required - set(curves):
         raise ValueError(f"NGBoost workbook is missing columns: {sorted(missing)}")
