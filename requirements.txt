@@ -1,7 +1,6 @@
 # Exact versions the code was tested with (Python 3.11). Pinned so everyone gets the same results.
 duckdb==2.0.0
 pandas==2.3.3
-openpyxl==3.1.5
 numpy==2.4.6
 pyarrow==26.0.0
 # Prediction layer

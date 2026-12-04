@@ -29,8 +29,8 @@ from decision_layer_final import (
     SAFETY_COLUMNS,
     STABILITY_THRESHOLD,
     apply_decision_layer,
+    select_threshold,
 )
-from decision_layer_validation import select_threshold
 
 DATA_DIR = Path.home() / "mimic_outputs" / "cbc"
 PRED_DIR = Path.home() / "mimic_outputs" / "model_revision"

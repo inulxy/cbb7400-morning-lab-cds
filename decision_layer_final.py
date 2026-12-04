@@ -10,7 +10,7 @@ import pandas as pd
 # Threshold selected on the validation set with the final NGBoost models
 # (~/mimic_outputs/model_revision): the lowest threshold on min(P(stable)) at which at
 # least 90% of omitted CBCs are stable in all three components, before safety rules.
-# Re-derived by select_threshold() in decision_layer_validation.py. Keep fixed for the test set.
+# Re-derived by select_threshold() below. Keep fixed for the test set.
 # (0.870938 was the same rule applied to the earlier, pre-revision predictions.)
 STABILITY_THRESHOLD = 0.906945
 
@@ -158,3 +158,17 @@ def apply_decision_layer(data: pd.DataFrame, threshold: float = STABILITY_THRESH
         )
     ]
     return result
+
+
+def select_threshold(df: pd.DataFrame, target: float = 0.90, min_omitted: int = 10) -> float:
+    """Validation-set threshold: the lowest value of min(P(stable)) at which at least `target`
+    of the omitted CBCs (before the safety rules) were stable in all three components."""
+    score = df[PROBABILITY_COLUMNS].min(axis=1).to_numpy()
+    stable = df[["stable_hgb", "stable_wbc", "stable_plt"]].eq(1).all(axis=1).to_numpy()
+    order = np.argsort(-score, kind="stable")
+    precision = np.cumsum(stable[order]) / np.arange(1, len(score) + 1)
+    ok = np.flatnonzero(precision >= target)
+    ok = ok[ok >= min_omitted - 1]
+    if not len(ok):
+        raise ValueError("No threshold reaches the target precision.")
+    return float(score[order][ok.max()])

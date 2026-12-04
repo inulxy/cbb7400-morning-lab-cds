@@ -1,8 +1,8 @@
 """Plot cached LR/RF predictions together with frozen NGBoost curve coordinates.
 
 This entry point never fits a model.  LR/RF curves and metrics are checked from
-the cached baseline CSVs; NGBoost coordinates are read from the aggregate Excel
-workbook and its legend values are the frozen final-test metrics.
+the cached baseline CSVs; NGBoost coordinates are read from the aggregate CSV of
+export_benchmark_curves.py and its legend values are the frozen final-test metrics.
 """
 from __future__ import annotations
 
@@ -70,13 +70,10 @@ def validate_baselines(predictions: pd.DataFrame, metrics: pd.DataFrame) -> None
 
 
 def load_ngboost_curves(path: Path) -> pd.DataFrame:
-    if path.suffix.lower() == ".csv":          # written by export_benchmark_curves.py
-        curves = pd.read_csv(path)
-    else:
-        curves = pd.read_excel(path, sheet_name="ngboost_test_curves")
+    curves = pd.read_csv(path)          # written by export_benchmark_curves.py
     required = {"curve", "lab", *(column for pair in CURVE_COLUMNS.values() for column in pair)}
     if missing := required - set(curves):
-        raise ValueError(f"NGBoost workbook is missing columns: {sorted(missing)}")
+        raise ValueError(f"NGBoost curve file is missing columns: {sorted(missing)}")
     curves["curve"] = curves["curve"].astype(str).str.strip().str.lower()
     curves["lab"] = curves["lab"].astype(str).str.strip().str.lower()
     expected = {(curve, lab) for curve in CURVE_COLUMNS for lab in LABS}

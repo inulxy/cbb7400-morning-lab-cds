@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from ngboost import NGBRegressor
 from ngboost.distns import LogNormal, Normal
-from ngboost.scores import CRPScore, LogScore
+from ngboost.scores import LogScore
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 from sklearn.tree import DecisionTreeRegressor
@@ -24,9 +24,6 @@ from cbc_model.data.labels import stable_interval
 LABS = ["hgb", "wbc", "plt"]
 KEYS = ["hadm_id", "snapshot_time"]
 DISTRIBUTIONS = {"normal": Normal, "lognormal": LogNormal}
-# Training loss. ngboost computes the LogNormal CRPS on log(y), so CRPS values are only
-# comparable between models with the same distribution.
-SCORES = {"nll": LogScore, "crps": CRPScore}
 INNER_VAL_FRACTION = 0.20
 SEED = 7400
 MINIBATCH_FRAC = 0.10
@@ -105,11 +102,11 @@ def target(df: pd.DataFrame, lab: str, dist: str) -> np.ndarray:
     return np.maximum(y, LOGNORMAL_FLOOR) if dist == "lognormal" else y
 
 
-def make_model(dist: str, learning_rate: float, max_depth: int, n_estimators: int,
-               score: str = "nll") -> NGBRegressor:
+def make_model(dist: str, learning_rate: float, max_depth: int, n_estimators: int) -> NGBRegressor:
+    """NGBoost trained with the negative log-likelihood (ngboost LogScore)."""
     return NGBRegressor(
         Dist=DISTRIBUTIONS[dist],
-        Score=SCORES[score],
+        Score=LogScore,
         Base=DecisionTreeRegressor(criterion="squared_error", max_depth=max_depth, random_state=SEED),
         learning_rate=learning_rate,
         n_estimators=n_estimators,

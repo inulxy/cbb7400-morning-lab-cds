@@ -1,10 +1,8 @@
 """Train the final NGBoost model for each CBC component and evaluate it on validation and test.
 
     python run_component_validation.py <data_dir> --out-dir ~/mimic_outputs/model_revision [--labs hgb wbc plt]
-        [--params best_params_crps.json]
 
-Needs best_params.json from tune_ngboost.py (or the file given by --params, read from the
-directory of --out-dir or its parent). The training loss (NLL or CRPS) comes from that file.
+Needs best_params.json from tune_ngboost.py (read from --out-dir or its parent). Training loss: NLL.
 For each component:
 1. Fit missing-value handling on inner-train (80% of train patients): counts -> 0, other
    features -> median + missing-value indicator.
@@ -13,7 +11,7 @@ For each component:
 3. Loss curves per round, in the training loss: inner-train (fixed 100,000-row sample),
    inner-val (used for early stopping) and validation (monitoring only, not used for any choice).
 4. P(stable) = predicted probability mass inside the stable interval; AUROC, AP, Brier and NLL
-   on validation and test. Predictions are saved for the panel analysis and the decision layer.
+   on validation and test. Predictions are saved for the decision layer.
 """
 
 import argparse
@@ -59,10 +57,8 @@ def plot_curve(ax, curve: pd.DataFrame, lab: str, settings: dict, n_best: int):
     hi = max(curve[cols].iloc[len(curve) // 10:].max())
     ax.set_ylim(lo - 0.15 * (hi - lo), hi + 0.6 * (hi - lo))
     ax.set_xlabel("boosting round")
-    score = settings.get("score", "nll")
-    ax.set_ylabel("mean negative log-likelihood" if score == "nll" else
-                  "mean CRPS" + (" (on log scale)" if settings["dist"] == "lognormal" else ""))
-    ax.set_title(f"{lab.upper()}: {settings['dist']}, {score.upper()}, lr {settings['learning_rate']}, "
+    ax.set_ylabel("mean negative log-likelihood")
+    ax.set_title(f"{lab.upper()}: {settings['dist']}, lr {settings['learning_rate']}, "
                  f"depth {settings['max_depth']}")
     ax.legend(frameon=False, fontsize=8)
 
@@ -74,7 +70,7 @@ def run_lab(data_dir: Path, out_dir: Path, lab: str, settings: dict) -> dict:
     evaluation = load_lab(data_dir, lab, features, ["val", "test"])
     is_inner_val = inner_split(train)
     inner_train, inner_val = train.loc[~is_inner_val], train.loc[is_inner_val]
-    dist, score = settings["dist"], settings.get("score", "nll")
+    dist = settings["dist"]
     print(f"\n=== {lab.upper()}: {len(inner_train):,} inner-train, {len(inner_val):,} inner-val, "
           f"{(evaluation.split == 'val').sum():,} val, {(evaluation.split == 'test').sum():,} test ===", flush=True)
 
@@ -84,11 +80,11 @@ def run_lab(data_dir: Path, out_dir: Path, lab: str, settings: dict) -> dict:
     print(f"{X_fit.shape[1]} model inputs ({X_fit.shape[1] - len(features)} missing-value indicators); "
           f"settings {settings}", flush=True)
 
-    model = make_model(dist, settings["learning_rate"], settings["max_depth"], MAX_ROUNDS, score)
+    model = make_model(dist, settings["learning_rate"], settings["max_depth"], MAX_ROUNDS)
     model.fit(X_fit, y_fit, X_val=X_stop, Y_val=y_stop, early_stopping_rounds=PATIENCE)
     n_best = model.best_val_loss_itr + 1
     n_run = len(model.base_models)
-    print(f"Early stopping: best inner-val {score.upper()} at round {n_best} of {n_run} run "
+    print(f"Early stopping: best inner-val NLL at round {n_best} of {n_run} run "
           f"({(time.time() - start) / 60:.1f} min)", flush=True)
 
     # Loss curves over every round that was run.
@@ -116,7 +112,7 @@ def run_lab(data_dir: Path, out_dir: Path, lab: str, settings: dict) -> dict:
         y = part[f"stable_{lab}"].to_numpy(dtype=int)
         rows.append({"lab": lab, "split": split, "n": len(part), "stable_rate": y.mean(),
                      **classification_metrics(y, p), "nll": mean_nll(pred, target(part, lab, dist)),
-                     "score": score, "dist": dist, "learning_rate": settings["learning_rate"],
+                     "dist": dist, "learning_rate": settings["learning_rate"],
                      "max_depth": settings["max_depth"], "rounds": n_best})
         predictions.append(part[KEYS].assign(split=split, **{f"p_ngboost_{lab}": p,
                                                               f"pred_mean_{lab}": pred.mean(),
