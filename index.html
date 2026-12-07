@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evening CBC Review</title>
+<style>
+/* This file creates the frontend for 7400 project and follows Epic style. Included restrictions to what can be entered and safety rules for triggering. */
+:root{color-scheme:light;
+--bg:#e6ebf2;--paper:#fff;--ink:#111;--mute:#4a5563;--line:#b7c6d9;--field:#8ea4bf;
+--bar1:#eaf1f9;--bar2:#d4e0ee;--navy:#1d3f6e;--navy2:#2c5a96;--sel:#dbe8f7;--focus:#fffbe0;
+--red:#b3261e;--redBg:#fde8e8;--amb:#8a5300;--ambBg:#fff4d6;--okBg:#eef1f5;--ok:#3b4656}
+*{box-sizing:border-box;min-width:0}
+html,body,input,select,button,textarea{font-family:"Times New Roman",Times,serif}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.35;overflow-x:clip}
+
+main{max-width:1100px;margin:0 auto;padding:10px 12px 0}
+.sec{background:var(--paper);border:1px solid var(--line);margin-bottom:10px;scroll-margin-top:8px}
+.sech{display:flex;align-items:baseline;gap:8px;margin:0;background:linear-gradient(var(--bar1),var(--bar2));border-bottom:1px solid var(--line);padding:5px 10px;font-size:16px;font-weight:700;color:var(--navy)}
+.sech small{font-weight:400;color:var(--mute);font-size:13px;margin-left:4px}
+.body{padding:10px 12px 12px}
+
+/* label-beside fields */
+.fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 28px}
+.fld{display:grid;grid-template-columns:170px minmax(0,1fr);align-items:center;gap:0 8px}
+.fld label{font-size:14px;color:#222;text-align:right}
+.fld label::after{content:":"}
+.fld .vm{grid-column:2}
+label,.lab{font-size:14px}
+input,select{width:100%;height:26px;padding:1px 6px;border:1px solid var(--field);border-radius:0;background:#fff;color:var(--ink);font-size:15px}
+input[type=datetime-local]{padding:0 4px}
+input.num{text-align:right}
+input:focus,select:focus{background:var(--focus);outline:2px solid var(--navy2);outline-offset:-1px}
+input.err{border:2px solid var(--red);background:var(--redBg)}
+input.warn{border:2px solid var(--amb);background:var(--ambBg)}
+.vm{font-size:13px;line-height:1.25}
+.vm:empty{display:none}
+.vm.err{color:var(--red);font-weight:700}.vm.warn{color:var(--amb);font-weight:700}
+.checks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 18px;margin-top:8px}
+.chk{display:flex;align-items:center;gap:7px;min-height:26px;font-size:14px;color:var(--ink);margin:0;cursor:pointer}
+.chk input{width:15px;height:15px;flex:none;margin:0;accent-color:var(--navy2)}
+.rule{border:0;border-top:1px solid #dde4ee;margin:10px 0}
+
+/* flowsheet tables */
+.flow{width:100%;border-collapse:collapse;font-size:14px}
+.flow th{background:#dfe7f1;border:1px solid #c3d0e0;color:#1f2a37;font-weight:700;text-align:left;padding:4px 6px}
+.flow th.r{text-align:right}
+.flow td{border:1px solid #d3dce8;padding:3px 4px;vertical-align:top}
+.flow tbody tr:nth-child(even) td{background:#f6f9fc}
+.flow td input{height:24px;border-color:#a9bad0}
+.flow .unit{color:var(--mute);font-size:13px;font-weight:400}
+.unit{color:var(--mute);font-size:13px;white-space:nowrap}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:8px}
+.row .fld{grid-template-columns:auto 120px}
+
+/* buttons */
+button{font-size:15px;height:28px;padding:0 14px;border:1px solid #8ea4bf;border-radius:3px;background:linear-gradient(#fdfdfd,#e2e8ef);color:#1b2533;cursor:pointer}
+button:hover{background:linear-gradient(#fff,#d7e2ee)}
+button:focus-visible{outline:2px solid var(--navy2);outline-offset:1px}
+.pri{background:linear-gradient(#3a78c2,#1f5596);border-color:#1b4a84;color:#fff;font-weight:700}
+.pri:hover{background:linear-gradient(#4686d1,#2462aa)}
+.pri[disabled]{opacity:.6;cursor:progress}
+.ghost{background:none;border-color:transparent;color:var(--mute);width:26px;padding:0;font-size:17px}
+.ghost:hover{background:none;color:var(--red)}
+.run{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:7px 12px;background:linear-gradient(#eef3f9,#d9e3ef);border:1px solid var(--line);margin:0 0 12px}
+.mode{font-size:13px;border:1px solid var(--field);border-radius:3px;padding:1px 8px;white-space:nowrap;color:var(--mute);background:#fff}
+.mode.live{background:#2f7d32;border-color:#2f7d32;color:#fff}
+.run .msg{color:#222;font-size:14px;flex:1 1 280px}
+.run .msg.err{color:var(--red);font-weight:700}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+
+/* create three panels of results with the three lab values */
+#out{display:none;padding-bottom:6px}#out.on{display:block}
+.rec{background:var(--paper);border:1px solid var(--line);border-left:8px solid var(--navy2);padding:12px 16px;margin-bottom:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 20px;align-items:start}
+.rec.keep{border-left-color:var(--red)}
+.rec .k{font-size:13px;color:var(--mute)}
+.rec h2{margin:2px 0 0;font-size:30px;line-height:1.1;color:var(--navy)}
+.rec.keep h2{color:var(--red)}
+.rec .draw{font-size:16px;margin-top:2px}
+.rec .score{text-align:right;font-size:13px;color:var(--mute);white-space:nowrap}
+.rec .score b{display:block;font-size:26px;color:var(--ink)}
+.rec ul{grid-column:1/-1;margin:6px 0 0;padding-left:20px;font-size:15px}
+.rec .why{grid-column:1/-1;font-size:14px;color:var(--mute);margin:6px 0 0}
+.res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.rc{background:var(--paper);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;padding:0 0 12px}
+.rc h3{margin:0;padding:6px 12px;background:linear-gradient(var(--bar1),var(--bar2));border-bottom:1px solid var(--line);font-size:18px;color:var(--navy)}
+.rc h3 small{font-weight:400;font-size:14px;color:var(--mute);margin-left:6px}
+.rc>*:not(h3){margin-left:12px;margin-right:12px}
+.p{font-size:44px;font-weight:700;line-height:1;color:var(--navy)}
+.p small{font-size:15px;font-weight:400;color:var(--mute);margin-left:4px}
+.meter{height:9px;background:var(--okBg);border:1px solid #c9d4e2;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--navy2);transition:width .5s ease}
+@media(prefers-reduced-motion:reduce){.meter i{transition:none}}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px;margin:0;font-size:15px}
+dt{color:var(--mute)}dd{margin:0;text-align:right;font-weight:700;white-space:nowrap}
+.dec{padding:6px 10px;text-align:center;font-weight:700;font-size:15px;border:1px solid transparent}
+.dec.draw{background:var(--red);color:#fff}.dec.skip{background:var(--okBg);color:var(--ok);border-color:#c9d4e2}
+.np{padding:8px 10px;background:var(--ambBg);color:var(--amb);font-weight:700;font-size:14px;border:1px solid #e8cf96}
+.notes{font-size:14px;color:var(--mute);margin:8px 2px 0}
+#out{margin-bottom:18px}
+
+@media(max-width:900px){.fg{grid-template-columns:minmax(0,1fr)}.res{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+ body{font-size:16px}
+ .fld{grid-template-columns:minmax(0,1fr)}.fld label{text-align:left}.fld .vm{grid-column:1}
+ input,select{height:40px;font-size:16px}button{height:40px}
+ .checks{grid-template-columns:minmax(0,1fr)}.chk{min-height:40px}
+ .stack thead{display:none}.stack tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+ .stack td{border:0!important;padding:0 4px;background:none!important}.stack td::before{content:attr(data-l);display:block;font-size:13px;color:var(--mute)}
+ .stack td.w{grid-column:1/-1}.run{flex-direction:column;align-items:stretch}.btns button{flex:1}
+ .rec{grid-template-columns:minmax(0,1fr)}.rec .score{text-align:left}}
+</style>
+</head>
+<body>
+
+<main>
+<form id="f" novalidate autocomplete="off">
+<section class="sec" id="s1">
+ <h2 class="sech">Patient and stay</h2>
+ <div class="body">
+  <div class="fg">
+   <div class="fld"><label for="mrn">MRN</label><input id="mrn" maxlength="12" placeholder="e.g. 00482913"><div class="vm" id="m_mrn"></div></div>
+   <div class="fld"><label for="pname">Patient name</label><input id="pname" maxlength="60" placeholder="Optional"><div class="vm" id="m_pname"></div></div>
+   <div class="fld"><label for="age">Age (years)</label><input id="age" class="num" inputmode="numeric"><div class="vm" id="m_age"></div></div>
+   <div class="fld"><label for="sex">Sex</label><select id="sex"><option value="">Not given</option><option value="F">Female</option><option value="M">Male</option></select></div>
+   <div class="fld"><label for="snap">Prediction time</label><input id="snap" type="datetime-local"><div class="vm" id="m_snap"></div></div>
+   <div class="fld"><label for="admit">Admission date/time</label><input id="admit" type="datetime-local"><div class="vm" id="m_admit"></div></div>
+   <div class="fld"><label for="svc">Service</label><select id="svc"></select></div>
+   <div class="fld"><label for="adm">Admission type</label><select id="adm"></select></div>
+  </div>
+  <hr class="rule">
+  <div class="checks">
+   <label class="chk"><input type="checkbox" id="via_ed">Admitted through the ED</label>
+   <label class="chk"><input type="checkbox" id="left_icu">Left the ICU in the last 48 h</label>
+   <label class="chk"><input type="checkbox" id="heme_onc">On a hematology/oncology unit</label>
+  </div>
+ </div>
+</section>
+
+<section class="sec" id="s2">
+ <h2 class="sech">CBC results<small>newest first; at least the last 72 h</small></h2>
+ <div class="body">
+  <table class="flow stack">
+   <thead><tr><th>Collected</th><th class="r">Hgb <span class="unit">g/dL</span></th><th class="r">WBC <span class="unit">K/µL</span></th><th class="r">PLT <span class="unit">K/µL</span></th><th style="width:34px"></th></tr></thead>
+   <tbody id="cbc"></tbody></table>
+  <div class="row">
+   <button type="button" id="addcbc">+ Add result</button>
+   <div class="fld"><label for="ncbc">Total CBCs this admission</label><input id="ncbc" class="num" inputmode="numeric" placeholder="optional"><div class="vm" id="m_ncbc"></div></div>
+  </div>
+ </div>
+</section>
+
+<section class="sec" id="s3">
+ <h2 class="sech">Other labs<small>latest result, optional</small></h2>
+ <div class="body">
+  <table class="flow stack">
+   <thead><tr><th>Lab</th><th class="r">Value</th><th>Collected</th></tr></thead>
+   <tbody id="oth"></tbody></table>
+ </div>
+</section>
+
+<section class="sec" id="s4">
+ <h2 class="sech">Medications and blood products<small>given in the last 48 h</small></h2>
+ <div class="body">
+  <div class="checks" id="meds" style="margin-top:0"></div>
+  <hr class="rule">
+  <div class="fg">
+   <div class="fld"><label for="chemo">Last chemotherapy dose</label><input id="chemo" type="datetime-local"><div class="vm" id="m_chemo"></div></div>
+   <div class="fld"><label for="nspec">Lab draws in last 24 h</label><input id="nspec" class="num" inputmode="numeric" placeholder="estimated if blank"><div class="vm" id="m_nspec"></div></div>
+  </div>
+ </div>
+</section>
+
+<div class="run">
+ <span class="mode" id="mode">Checking model server…</span>
+ <span class="msg" id="msg">Enter at least one CBC result, then run the model.</span>
+ <div class="btns">
+  <button type="button" id="sample">Fill sample patient</button>
+  <button type="button" id="clear">Clear</button>
+  <button type="submit" class="pri" id="go">Run model</button>
+ </div>
+</div>
+</form>
+
+<section id="out" aria-live="polite">
+ <div id="rec"></div>
+ <div class="res" id="res"></div>
+ <p class="notes" id="notes"></p>
+</section>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const CBC=[["hgb","Hemoglobin","Hgb","g/dL",1,[1,25],[7,20]],["wbc","White blood cells","WBC","K/µL",2,[0.1,500],[2,30]],["plt","Platelets","PLT","K/µL",0,[1,3000],[50,1000]]];
+const OTH=[["bun","BUN","mg/dL",[1,300]],["creat","Creatinine","mg/dL",[0.1,30]],["inr","INR","",[0.5,20]],["ptt","PTT","sec",[10,200]],["albumin","Albumin","g/dL",[0.5,7]],["rdw","RDW","%",[8,40]]];
+const MEDS=[["heparin","Heparin (subcutaneous or IV)"],["enoxaparin","Enoxaparin"],["warfarin","Warfarin"],["doac","DOAC (apixaban, rivaroxaban…)"],["antiplatelet","Antiplatelet (aspirin, clopidogrel…)"],["antibiotic","IV antibiotic"],["steroid","Corticosteroid"],["gcsf","G-CSF (filgrastim)"],["iron_epo","Iron or EPO"],["transfusion_48h","Red cell or platelet order"],["heparin_iv_active","IV heparin running now"],["recent_surgery","Surgery (PACU stay) in the last 48 h"]];
+const SVC={MED:"General medicine",CMED:"Cardiac medicine",NMED:"Neurology",OMED:"Oncology",SURG:"General surgery",CSURG:"Cardiac surgery",NSURG:"Neurosurgery",ORTHO:"Orthopedics",TRAUM:"Trauma",GU:"Urology",GYN:"Gynecology",VSURG:"Vascular surgery",TSURG:"Thoracic surgery",PSURG:"Plastic surgery",ENT:"ENT",OBS:"Obstetrics",PSYCH:"Psychiatry",DENT:"Dental",OTHER:"Other",UNKNOWN:"Unknown"};
+const ADM={"EW EMER.":"Emergency","DIRECT EMER.":"Direct emergency",URGENT:"Urgent",ELECTIVE:"Elective","SURGICAL SAME DAY ADMISSION":"Same-day surgery","OBSERVATION ADMIT":"Observation","EU OBSERVATION":"Observation (EU)","DIRECT OBSERVATION":"Direct observation","AMBULATORY OBSERVATION":"Ambulatory observation",OTHER:"Other",UNKNOWN:"Unknown"};
+const STABLE={hgb:{drop:.99,rise:1.9,low:9.5,high:16.4},wbc:{drop:2.7,rise:1.8,low:4.6,high:11.6},plt:{drop:36.5,rise:65.6,low:124.7,high:496.1}};
+const PRED_RANGE={hgb:[7,25],wbc:[1,20],plt:[50,1000]};
+let live=false,demoPatients=false;
+
+
+const STATIC=Array.isArray(window.STATIC_CASES)?window.STATIC_CASES:null; //made static html copy
+let staticCase=null,staticNext=0,edited=false;
+
+const pad=n=>String(n).padStart(2,'0');
+const local=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const at8=(dayOffset=0)=>{const d=new Date();d.setDate(d.getDate()+dayOffset);d.setHours(20,0,0,0);return d;};
+$('snap').value=local(at8());
+
+function fillOptions(o){
+ const opt=(arr,names)=>'<option value="">Not given</option>'+arr.map(v=>`<option value="${v}">${names[v]||v}</option>`).join('');
+ $('svc').innerHTML=opt(o.services,SVC);$('adm').innerHTML=opt(o.admission_types,ADM);
+}
+fillOptions({services:["MED","CMED","NMED","OMED","SURG","CSURG","NSURG","ORTHO","TRAUM","GU","GYN","VSURG","TSURG","OTHER"],
+ admission_types:["EW EMER.","DIRECT EMER.","URGENT","ELECTIVE","SURGICAL SAME DAY ADMISSION","OBSERVATION ADMIT","EU OBSERVATION","DIRECT OBSERVATION","AMBULATORY OBSERVATION","OTHER"]});
+if(STATIC){fillOptions(window.STATIC_OPTIONS);$('mode').textContent='Static copy · '+STATIC.length+' saved patients';$('mode').className='mode live';}
+else fetch('/api/options').then(r=>{if(!r.ok)throw 0;return r.json();}).then(o=>{live=true;demoPatients=!!o.demo_patients;fillOptions(o);$('mode').textContent='Model server connected';$('mode').className='mode live';})
+ .catch(()=>{$('mode').textContent='Demo mode: no model server, output is random';});
+
+$('meds').innerHTML=MEDS.map(([k,l])=>`<label class="chk"><input type="checkbox" data-med="${k}">${l}</label>`).join('');
+$('oth').innerHTML=OTH.map(([k,l,u])=>`<tr><td data-l="Lab"><strong>${l}</strong> <span class="unit">${u}</span></td>
+ <td data-l="Value"><input class="num" id="o_${k}" inputmode="decimal" placeholder="—"><div class="vm" id="m_o_${k}"></div></td>
+ <td data-l="Drawn"><input type="datetime-local" id="t_${k}"><div class="vm" id="m_t_${k}"></div></td></tr>`).join('');
+
+let rowId=0;
+function addCbc(v={}){
+ const id=rowId++,tr=document.createElement('tr');tr.dataset.id=id;
+ tr.innerHTML=`<td class="w" data-l="Drawn"><input type="datetime-local" id="c${id}_t" value="${v.t||''}"><div class="vm" id="m_c${id}_t"></div></td>`+
+  CBC.map(([k,,a])=>`<td data-l="${a}"><input class="num" id="c${id}_${k}" inputmode="decimal" placeholder="—" value="${v[k]??''}"><div class="vm" id="m_c${id}_${k}"></div></td>`).join('')+
+  `<td><button type="button" class="ghost" data-rm="${id}" aria-label="Remove this result">×</button></td>`;
+ $('cbc').appendChild(tr);
+}
+addCbc();
+$('addcbc').onclick=()=>{addCbc();const r=$('cbc').lastElementChild.querySelector('input');r.focus();};
+$('cbc').addEventListener('click',e=>{const id=e.target.dataset.rm;if(id===undefined)return;
+ if($('cbc').children.length>1)e.target.closest('tr').remove();else e.target.closest('tr').querySelectorAll('input').forEach(i=>i.value='');validateAll(false);});
+
+// more results layer
+function setMsg(id,level,msg){const i=$(id),m=$('m_'+id);if(!i)return;i.classList.remove('err','warn');if(level!=='ok')i.classList.add(level);
+ i.setAttribute('aria-invalid',level==='err');if(m){m.className='vm '+(level==='ok'?'':level);m.textContent=msg||'';}}
+function num(raw,{min,max,dp,name,crit,unit}){
+ const v=String(raw).trim();if(v==='')return['ok',''];
+ if(/^-/.test(v))return['err','Cannot be negative.'];
+ if(/[^0-9.]/.test(v))return['err','Numbers only, no letters or symbols.'];
+ if((v.match(/\./g)||[]).length>1||v==='.')return['err','Check the decimal point.'];
+ if(dp!==undefined&&(v.split('.')[1]||'').length>dp)return['err',dp===0?'Whole number only.':`At most ${dp} decimal place${dp>1?'s':''}.`];
+ const n=+v;
+ if(name==='hgb'&&n>=30&&n<=250)return['err',`Looks like g/L. Enter g/dL (e.g. ${(n/10).toFixed(1)}).`];
+ if(name==='wbc'&&n>=1000)return['err',`Looks like cells/µL. Enter K/µL (e.g. ${(n/1000).toFixed(1)}).`];
+ if(name==='plt'&&n>=10000)return['err',`Looks like /µL. Enter K/µL (e.g. ${Math.round(n/1000)}).`];
+ if(n<min||n>max)return['err',`Not possible: must be ${min}–${max}${unit?' '+unit:''}.`];
+ if(crit&&(n<crit[0]||n>crit[1]))return['warn','Critical value, please double-check.'];
+ return['ok',''];
+}
+const snapTime=()=>$('snap').value?new Date($('snap').value):null;
+function timeCheck(id,{required=false,maxDaysBack=null}={}){
+ const v=$(id).value,s=snapTime();
+ if(!v){if(required){setMsg(id,'err','Enter the date and time.');return'err';}setMsg(id,'ok');return'ok';}
+ const t=new Date(v);
+ if(s&&t>=s){setMsg(id,'err','Must be before the prediction time.');return'err';}
+ if(s&&maxDaysBack&&(s-t)>maxDaysBack*864e5){setMsg(id,'warn',`More than ${maxDaysBack} days before; will not be counted.`);return'warn';}
+ setMsg(id,'ok');return'ok';
+}
+function validateAll(show=true){
+ const errs=[];const note=(lvl,where)=>{if(lvl==='err')errs.push(where);};
+ const mrn=$('mrn').value.trim();
+ note(setLvl('mrn',mrn===''?['ok','']:/[^A-Za-z0-9]/.test(mrn)?['err','Letters and numbers only.']:mrn.length<5?['err','MRN must be 5–12 characters.']:['ok','']),'MRN');
+ const nm=$('pname').value.trim();
+ note(setLvl('pname',/[^A-Za-zÀ-ÿ .'\-]/.test(nm)?['err','Letters, spaces, hyphens, apostrophes, periods.']:['ok','']),'name');
+ note(setLvl('age',num($('age').value,{min:18,max:120,dp:0,unit:'years'})),'age');
+ if(!$('snap').value){setMsg('snap','err','Enter the prediction time.');errs.push('prediction time');}else setMsg('snap','ok');
+ note(timeCheck('admit'),'admission time');
+ note(timeCheck('chemo',{maxDaysBack:14}),'chemotherapy date');
+ note(setLvl('ncbc',num($('ncbc').value,{min:0,max:1000,dp:0})),'CBC count');
+ note(setLvl('nspec',num($('nspec').value,{min:0,max:100,dp:0})),'lab draws');
+ let anyCbc=false;
+ for(const tr of $('cbc').children){const id=tr.dataset.id;let has=false;
+  for(const [k,,a,u,dp,pos,crit] of CBC){const r=num($(`c${id}_${k}`).value,{min:pos[0],max:pos[1],dp,name:k,crit,unit:u});note(setLvl(`c${id}_${k}`,r),a);if($(`c${id}_${k}`).value.trim())has=true;}
+  if(has){anyCbc=true;note(timeCheck(`c${id}_t`,{required:true}),'CBC time');}else setMsg(`c${id}_t`,'ok');}
+ for(const [k,l,u,pos] of OTH){const r=num($('o_'+k).value,{min:pos[0],max:pos[1],dp:2,unit:u});note(setLvl('o_'+k,r),l);
+  if($('o_'+k).value.trim())note(timeCheck('t_'+k,{required:true}),l+' time');else setMsg('t_'+k,'ok');}
+ if(!anyCbc)errs.push('at least one CBC result');
+ if(show){const m=$('msg');m.className='msg'+(errs.length?' err':'');m.textContent=errs.length?'Fix: '+[...new Set(errs)].join(', ')+'.':'Ready to run.';}
+ return errs;
+}
+function setLvl(id,[lvl,msg]){setMsg(id,lvl,msg);return lvl;}
+$('f').addEventListener('input',()=>{edited=true;validateAll(false);if($('out').className)hideOut();});
+
+const val=id=>{const v=$(id).value.trim();return v===''?null:+v;};
+function collect(){
+ const cbc=[...$('cbc').children].map(tr=>{const id=tr.dataset.id,r={time:$(`c${id}_t`).value};CBC.forEach(([k])=>r[k]=val(`c${id}_${k}`));return r;})
+  .filter(r=>r.time&&CBC.some(([k])=>r[k]!==null));
+ const other={};OTH.forEach(([k])=>{if(val('o_'+k)!==null)other[k]={value:val('o_'+k),time:$('t_'+k).value};});
+ const meds={},flags={};document.querySelectorAll('[data-med]').forEach(c=>{const k=c.dataset.med;
+  if(k==='transfusion_48h'||k==='heparin_iv_active'||k==='recent_surgery')flags[k]=c.checked;else meds[k]=c.checked;});
+ return{snapshot_time:$('snap').value,cbc_results:cbc,cbc_count_admission:val('ncbc'),other_labs:other,meds,...flags,
+  chemo_last_dose:$('chemo').value||null,n_specimens_24h:val('nspec'),
+  patient:{age:val('age'),sex:$('sex').value||null,admit_time:$('admit').value||null,via_ed:$('via_ed').checked,
+   left_icu_48h:$('left_icu').checked,heme_onc_unit:$('heme_onc').checked,service:$('svc').value||null,admission_type:$('adm').value||null}};
+}
+
+function demoPredict(form){
+ const s=new Date(form.snapshot_time),comps={};
+ for(const [k] of CBC){
+  const rows=form.cbc_results.filter(r=>r[k]!==null).sort((a,b)=>new Date(b.time)-new Date(a.time));
+  const recent=rows.filter(r=>s-new Date(r.time)<=72*36e5);
+  if(!rows.length||!recent.length){comps[k]={status:'not_predictable',reason:'No result in the last 72 hours.',decision:null};continue;}
+  const last=rows[0][k],[lo,hi]=PRED_RANGE[k];
+  if(last<lo||last>hi){comps[k]={status:'not_predictable',last,reason:`Last value is outside ${lo}-${hi}, the range the model was trained on.`,decision:null};continue;}
+  const t=STABLE[k],inside=last>=t.low&&last<=t.high;let a=last-t.drop,b=last+t.rise;if(inside){a=Math.max(a,t.low);b=Math.min(b,t.high);}
+  const sd=(t.drop+t.rise)*(0.3+Math.random()*0.5),med=last+(Math.random()-.5)*sd;
+  const cdf=x=>.5*(1+erf((x-med)/(sd*Math.SQRT2)));
+  comps[k]={status:'ok',p_stable:Math.max(0,Math.min(1,cdf(b)-cdf(a))),last,stable_interval:[a,b],pred_median:med,pred_range:[med-1.2816*sd,med+1.2816*sd],range_level:.8,decision:null};
+ }
+ const decision=demoDecide(form,comps);
+ for(const [k] of CBC)comps[k].decision=DRAWN[decision.final_recommendation].includes(k)?'Draw':'Skip';
+ return{components:comps,decision,notes:['Demo output: random numbers, not the model.']};
+}
+// Same logic as decision_layer_final.py 
+const THRESHOLD=0.906945,DRAWN={"Omit CBC":[],"Hb/Hct only":["hgb"],"WBC only":["wbc"],"PLT only":["plt"],"Retain CBC":["hgb","wbc","plt"]};
+function demoDecide(form,comps){
+ const p=k=>comps[k].status==='ok'?comps[k].p_stable:0,ok=k=>p(k)>=THRESHOLD;
+ const pr=ok('hgb')&&ok('wbc')&&ok('plt')?'Omit CBC':!ok('hgb')&&ok('wbc')&&ok('plt')?'Hb/Hct only':ok('hgb')&&!ok('wbc')&&ok('plt')?'WBC only':ok('hgb')&&ok('wbc')&&!ok('plt')?'PLT only':'Retain CBC';
+ const s=new Date(form.snapshot_time),last={},n72={};
+ for(const [k] of CBC){const rows=form.cbc_results.filter(r=>r[k]!==null).sort((a,b)=>new Date(b.time)-new Date(a.time));
+  last[k]=rows.length?rows[0][k]:null;n72[k]=rows.filter(r=>s-new Date(r.time)<=72*36e5).length;}
+ const chemo=form.chemo_last_dose&&(s-new Date(form.chemo_last_dose))<=14*864e5;
+ const R=[["R1_transfusion","Red cell or platelet order in the last 48 h",form.transfusion_48h],
+  ["R2_surgery","Recent surgery (PACU stay in the last 48 h)",form.recent_surgery],["R3_heparin","IV heparin running",form.heparin_iv_active],
+  ["R4_hematology_oncology","Hematology/oncology patient",form.patient.heme_onc_unit||form.patient.service==='OMED'],
+  ["R5_chemotherapy","Chemotherapy in the last 14 days",chemo],["R6_critical_hgb","Last hemoglobin 7.0 g/dL or lower",last.hgb!==null&&last.hgb<=7],
+  ["R7_critical_wbc","Last WBC 1.0 or lower, or 40.0 or higher",last.wbc!==null&&(last.wbc<=1||last.wbc>=40)],
+  ["R8_critical_plt","Last platelets 20 or lower, or 800 or higher",last.plt!==null&&(last.plt<=20||last.plt>=800)],
+  ["R9_missing_history","Hgb, WBC or PLT not measured in the last 72 h",!n72.hgb||!n72.wbc||!n72.plt]].filter(r=>r[2]);
+ return{final_recommendation:R.length?'Retain CBC':pr,prediction_recommendation:pr,safety_override:R.length>0,
+  rules_triggered:R.map(([id,label])=>({id,label})),panel_score:Math.min(p('hgb'),p('wbc'),p('plt')),threshold:THRESHOLD,
+  no_prediction:CBC.map(c=>c[0]).filter(k=>comps[k].status!=='ok')};
+}
+function erf(x){const s=Math.sign(x);x=Math.abs(x);const t=1/(1+.3275911*x);return s*(1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-x*x));}
+
+function hideOut(){$('out').className='';$('rec').innerHTML='';$('res').innerHTML='';$('notes').textContent='';}
+const decTag=c=>!c||!c.decision?'':c.decision==='Draw'?'<div class="dec draw">Draw tomorrow</div>':'<div class="dec skip">Can skip tomorrow</div>';
+const REC_TEXT={"Omit CBC":"No CBC needed tomorrow morning","Hb/Hct only":"Draw hemoglobin/hematocrit only","WBC only":"Draw WBC only","PLT only":"Draw platelets only","Retain CBC":"Draw the full CBC"};
+function showRec(d){
+ if(!d){$('rec').innerHTML='';return;}
+ const keep=d.final_recommendation==='Retain CBC',changed=d.safety_override&&d.prediction_recommendation!==d.final_recommendation;
+ $('rec').innerHTML=`<div class="rec${keep?' keep':''}">
+  <div><div class="k">Recommendation</div><h2>${d.final_recommendation}</h2><div class="draw">${REC_TEXT[d.final_recommendation]||''}</div></div>
+  <div class="score">Lowest P(stable)<b>${Math.round(d.panel_score*100)}%</b>threshold ${(d.threshold*100).toFixed(1)}%</div>
+  ${d.rules_triggered.length?`<ul>${d.rules_triggered.map(r=>`<li><strong>Safety rule:</strong> ${r.label}</li>`).join('')}</ul>`:''}
+  <p class="why">${changed?`The model alone suggested <strong>${d.prediction_recommendation}</strong>; the safety rules above keep the full CBC.`:d.safety_override?'Safety rules also apply.':'No safety rule was triggered.'}
+  ${d.no_prediction&&d.no_prediction.length?` No model prediction for ${d.no_prediction.map(x=>x.toUpperCase()).join(', ')}, so treated as not stable.`:''}</p></div>`;
+}
+function fmt(k,v){const dp={hgb:1,wbc:1,plt:0}[k];return(+v).toFixed(dp);}
+function show(res){
+ showRec(res.decision);
+ $('res').innerHTML=CBC.map(([k,name,a,u])=>{const c=res.components[k];
+  if(!c||c.status!=='ok')return`<div class="rc"><h3>${a}<small>${name}</small></h3><div class="np">No prediction. ${c?c.reason:''}</div>
+   ${decTag(c)}</div>`;
+  const pct=Math.round(c.p_stable*100);
+  return`<div class="rc"><h3>${a}<small>${name}</small></h3>
+   <div><div class="p">${pct}%<small>likely stable</small></div></div>
+   <div class="meter" role="img" aria-label="${pct}% likely stable"><i style="width:0" data-w="${pct}"></i></div>
+   <dl><dt>Last value</dt><dd>${fmt(k,c.last)} ${u}</dd>
+    <dt>Stable if tomorrow is</dt><dd>${fmt(k,c.stable_interval[0])}–${fmt(k,c.stable_interval[1])}</dd>
+    <dt>Predicted tomorrow</dt><dd>${fmt(k,c.pred_median)} ${u}</dd>
+    <dt>${Math.round(c.range_level*100)}% range</dt><dd>${fmt(k,c.pred_range[0])}–${fmt(k,c.pred_range[1])}</dd></dl>
+   ${decTag(c)}</div>`;}).join('');
+ $('notes').textContent=(res.notes||[]).join(' ');
+ $('out').className='on';
+ requestAnimationFrame(()=>document.querySelectorAll('.meter i').forEach(i=>i.style.width=i.dataset.w+'%'));
+ $('out').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+$('f').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const errs=validateAll(true);
+ if(errs.length){const first=document.querySelector('input.err');if(first)first.focus();return;}
+ if(STATIC){
+  if(staticCase&&!edited){show(staticCase.result);$('msg').className='msg';$('msg').textContent='Saved model result for '+staticCase.form.label+'.';}
+  else{$('msg').className='msg err';$('msg').textContent='This static copy only has results for its saved patients. Click Fill sample patient to load one (edits are not re-run).';}
+  return;
+ }
+ const form=collect(),b=$('go');b.disabled=true;b.textContent='Running…';
+ try{
+  let res;
+  if(live){const r=await fetch('/api/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)});
+   const body=await r.json();if(!r.ok)throw new Error(Array.isArray(body.detail)?body.detail.map(d=>d.msg.replace(/^Value error, /,'')).join(' '):body.detail);res=body;}
+  else{await new Promise(r=>setTimeout(r,500));res=demoPredict(form);}
+  show(res);$('msg').className='msg';$('msg').textContent='Predictions for '+new Date(form.snapshot_time).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})+'.';
+ }catch(err){$('msg').className='msg err';$('msg').textContent='The model server refused this entry: '+err.message;}
+ b.disabled=false;b.textContent='Run model';
+});
+
+// create "fill patients" button for static copy using demo mimic data
+const dt=v=>v?String(v).slice(0,16):'';
+function fillFromForm(f){
+ $('f').reset();$('cbc').innerHTML='';
+ $('snap').value=dt(f.snapshot_time);$('mrn').value=f.mrn||'';
+ const p=f.patient||{};
+ $('age').value=p.age!=null?String(Math.round(p.age)):'';$('sex').value=p.sex||'';$('admit').value=dt(p.admit_time);
+ $('svc').value=p.service||'';$('adm').value=p.admission_type||'';
+ $('via_ed').checked=!!p.via_ed;$('left_icu').checked=!!p.left_icu_48h;$('heme_onc').checked=!!p.heme_onc_unit;
+ (f.cbc_results.length?f.cbc_results:[{}]).forEach(r=>addCbc({t:dt(r.time),hgb:r.hgb,wbc:r.wbc,plt:r.plt}));
+ Object.entries(f.other_labs||{}).forEach(([k,v])=>{if($('o_'+k)){$('o_'+k).value=String(v.value);$('t_'+k).value=dt(v.time);}});
+ document.querySelectorAll('[data-med]').forEach(c=>{const k=c.dataset.med;c.checked=!!(k in (f.meds||{})?f.meds[k]:f[k]);});
+ $('chemo').value=dt(f.chemo_last_dose);$('nspec').value=f.n_specimens_24h!=null?String(f.n_specimens_24h):'';
+ hideOut();validateAll(true);$('f').dispatchEvent(new Event('change'));
+}
+$('sample').onclick=async()=>{
+ if(STATIC){
+  staticCase=STATIC[staticNext++%STATIC.length];fillFromForm(staticCase.form);edited=false;
+  $('msg').className='msg';$('msg').textContent=staticCase.form.label+' (saved patient '+((staticNext-1)%STATIC.length+1)+' of '+STATIC.length+').';return;
+ }
+ if(live&&demoPatients){
+  try{const r=await fetch('/api/sample');if(!r.ok)throw 0;const f=await r.json();fillFromForm(f);
+   $('msg').className='msg';$('msg').textContent=f.label+'. '+f.cbc_results.length+' CBC result'+(f.cbc_results.length===1?'':'s')+' loaded.';return;}
+  catch(e){/* fall back to the made-up sample */}
+ }
+ $('f').reset();$('cbc').innerHTML='';const s=at8();$('snap').value=local(s);
+ const h=x=>local(new Date(s-x*36e5));
+ $('mrn').value='00482913';$('age').value='67';$('sex').value='F';$('admit').value=h(130);
+ $('svc').value=[...$('svc').options].some(o=>o.value==='MED')?'MED':'';
+ $('adm').value=[...$('adm').options].some(o=>o.value==='EW EMER.')?'EW EMER.':'';$('via_ed').checked=true;
+ [[14,{hgb:9.8,wbc:8.9,plt:212}],[38,{hgb:10.3,wbc:9.6,plt:225}],[62,{hgb:10.9,wbc:11.2,plt:241}],[110,{hgb:11.6,wbc:12.4,plt:260}]]
+  .forEach(([x,v])=>addCbc({t:h(x),...v}));
+ $('ncbc').value='5';
+ $('o_bun').value='22';$('t_bun').value=h(14);$('o_creat').value='1.1';$('t_creat').value=h(14);$('o_rdw').value='14.2';$('t_rdw').value=h(14);
+ document.querySelector('[data-med=heparin]').checked=true;document.querySelector('[data-med=antibiotic]').checked=true;
+ hideOut();validateAll(true);$('msg').textContent='Sample patient filled in (made-up values).';$('f').dispatchEvent(new Event('change'));
+};
+$('clear').onclick=()=>{$('f').reset();$('snap').value=local(at8());$('cbc').innerHTML='';addCbc();hideOut();validateAll(false);
+ document.querySelectorAll('.vm').forEach(m=>{m.textContent='';m.className='vm';});$('msg').className='msg';$('msg').textContent='Enter at least one CBC result, then run the model.';$('f').dispatchEvent(new Event('change'));};
+}
+</script>
+</body>
+</html>
